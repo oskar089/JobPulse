@@ -116,8 +116,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
 
-        # Content Security Policy
-        response.headers["Content-Security-Policy"] = self.csp_policy
+        # Content Security Policy (routes may set a stricter one of their own)
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = self.csp_policy
 
         # Prevent MIME type sniffing
         response.headers["X-Content-Type-Options"] = "nosniff"
