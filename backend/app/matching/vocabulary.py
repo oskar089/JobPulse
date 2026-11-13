@@ -1,4 +1,4 @@
-"""Technology vocabulary shared by cover letter verification and the ATS check."""
+"""Technology vocabulary shared by matching, cover letter verification and the ATS check."""
 
 import re
 
@@ -29,3 +29,15 @@ _PATTERNS: dict[str, re.Pattern[str]] = {term: _pattern(term) for term in TECH_T
 def find_terms(text: str) -> set[str]:
     """Return the vocabulary terms mentioned in ``text`` (whole-word, case-insensitive)."""
     return {term for term, pattern in _PATTERNS.items() if pattern.search(text or "")}
+
+
+def profile_text(profile: dict) -> str:
+    """Flatten every profile field that can legitimately support a claim."""
+    parts: list[str] = [*(profile.get("tech_stack") or []), *(profile.get("target_roles") or [])]
+    for skill in profile.get("skills") or []:
+        parts.append(skill.get("name", "") if isinstance(skill, dict) else str(skill))
+    for exp in profile.get("work_experience") or []:
+        if isinstance(exp, dict):
+            parts.extend(str(exp.get(key) or "") for key in ("role", "description", "company"))
+    parts.extend(str(profile.get(key) or "") for key in ("headline", "summary"))
+    return " ".join(parts)

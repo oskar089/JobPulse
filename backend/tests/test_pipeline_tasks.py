@@ -198,6 +198,83 @@ class TestMatchTask:
         assert result["applications_created"] == 0
         assert result["jobs_blocked"] == 1
 
+    @pytest.mark.parametrize(
+        "description",
+        [
+            "Senior role using Python with on-call rotation",
+            "Senior role using Python. Application deadline: 2020-01-15",
+        ],
+        ids=["deal_breaker", "expired_deadline"],
+    )
+    async def test_vetoed_or_expired_job_creates_no_application(
+        self, session_factory, pipeline, description: str
+    ) -> None:
+        from app.tasks.match import _match_applications
+
+        async with session_factory() as session:
+            result = await session.execute(
+                select(Profile).where(Profile.user_id == pipeline.user_id)
+            )
+            result.scalar_one().deal_breakers = ["on-call"]
+            session.add(
+                StoredJob(
+                    portal_id=pipeline.portal_id,
+                    external_id="job-veto",
+                    title="Backend Developer",
+                    company="Acme",
+                    description=description,
+                    url="https://example.com/jobs/veto",
+                )
+            )
+            await session.commit()
+
+        with patch("app.tasks.match.settings.match_threshold", 0):
+            result = await _match_applications(pipeline.user_id, pipeline.id)
+
+        assert result["jobs_scored"] == 1
+        assert result["applications_created"] == 0
+        assert await _count(
+            session_factory, Application, Application.user_id == pipeline.user_id
+        ) == 0
+
+    async def test_created_application_stores_match_details(
+        self, session_factory, pipeline
+    ) -> None:
+        from app.tasks.match import _match_applications
+
+        async with session_factory() as session:
+            session.add(
+                StoredJob(
+                    portal_id=pipeline.portal_id,
+                    external_id="job-details",
+                    title="Backend Developer",
+                    company="Acme",
+                    description="Senior role using Python and Kubernetes",
+                    url="https://example.com/jobs/details",
+                )
+            )
+            await session.commit()
+
+        with patch("app.tasks.match.settings.match_threshold", 50):
+            result = await _match_applications(pipeline.user_id, pipeline.id)
+
+        assert result["applications_created"] == 1
+        async with session_factory() as session:
+            stored = await session.execute(
+                select(Application).where(Application.user_id == pipeline.user_id)
+            )
+            details = stored.scalar_one().match_details
+        assert details["strengths"] == ["python"]
+        assert details["gaps"] == ["kubernetes"]
+        assert details["flags"] == []
+        assert details["integrity"] == []
+        assert set(details["factors"]) == {
+            "role_match",
+            "tech_match",
+            "location_match",
+            "experience_match",
+        }
+
 
 class TestMatcherEngine:
     def test_exact_role_wins_over_earlier_partial_match(self) -> None:
@@ -360,6 +437,59 @@ class TestApiContracts:
 
         assert response.status_code == 201
         assert response.json()["job_listing_url"] == "https://example.com/jobs"
+
+    async def test_application_responses_expose_match_details(
+        self, async_client: AsyncClient, auth_headers: dict[str, str], db_session, test_user
+    ) -> None:
+        details = {"factors": {}, "strengths": ["python"], "gaps": ["kubernetes"]}
+        portal = Portal(
+            user_id=test_user.id,
+            name=f"portal-{uuid.uuid4().hex}",
+            base_url="https://example.com",
+            job_listing_url="https://example.com/jobs",
+            selectors=SELECTORS,
+        )
+        db_session.add(portal)
+        await db_session.flush()
+        job = StoredJob(
+            portal_id=portal.id,
+            title="Backend Developer",
+            company="Acme",
+            description="Python",
+            url="https://example.com/jobs/api",
+        )
+        db_session.add(job)
+        await db_session.flush()
+        application = Application(
+            user_id=test_user.id, stored_job_id=job.id, match_details=details
+        )
+        db_session.add(application)
+        await db_session.commit()
+
+        listed = await async_client.get("/api/applications", headers=auth_headers)
+        detail = await async_client.get(
+            f"/api/applications/{application.id}", headers=auth_headers
+        )
+
+        assert listed.status_code == 200
+        assert listed.json()[0]["match_details"] == details
+        assert detail.status_code == 200
+        assert detail.json()["match_details"] == details
+
+    async def test_profile_round_trips_deal_breakers(
+        self, async_client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        payload = {"experience_level": "senior", "deal_breakers": [" on-call ", "gambling"]}
+        saved = await async_client.put("/api/profiles", json=payload, headers=auth_headers)
+        too_long = await async_client.put(
+            "/api/profiles", json={"deal_breakers": ["x" * 101]}, headers=auth_headers
+        )
+        fetched = await async_client.get("/api/profiles", headers=auth_headers)
+
+        assert saved.status_code == 200
+        assert saved.json()["deal_breakers"] == ["on-call", "gambling"]
+        assert too_long.status_code == 422
+        assert fetched.json()["deal_breakers"] == ["on-call", "gambling"]
 
     @pytest.mark.parametrize("path", ["/api/jobs", "/api/jobs/"])
     async def test_jobs_route_answers_without_redirect(

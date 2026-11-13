@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.celery_app import celery_app
 from app.config import settings
 from app.database import async_session_factory
-from app.matching.engine import MatcherEngine
+from app.matching.engine import EXPIRED_FLAG, MatcherEngine
 from app.models import Application, PipelineRun, Profile, StoredJob
 from app.security.posting_integrity import inspect_posting
 from app.tasks import run_async
@@ -64,6 +64,7 @@ async def _match_applications(
             "locations": profile.locations,
             "remote_only": profile.remote_only,
             "languages": profile.languages,
+            "deal_breakers": profile.deal_breakers or [],
         }
 
         # Load scraped jobs for this pipeline's portal
@@ -83,7 +84,7 @@ async def _match_applications(
         await session.commit()
 
     # --- Score each job (no session needed) ---
-    scored: list[tuple[StoredJob, float, dict]] = []
+    scored: list[tuple[StoredJob, float, dict, bool]] = []
     blocked = 0
     for job in jobs:
         if job.id in already_applied:
@@ -101,9 +102,18 @@ async def _match_applications(
             "description": integrity.text,
             "location": job.location,
             "language": job.language,
+            "posted_at": job.posted_at,
         }
         match = engine.score(profile_dict, job_dict)
-        scored.append((job, match.score, match.factors))
+        eligible = not match.vetoed and EXPIRED_FLAG not in match.flags
+        details = {
+            "factors": match.factors,
+            "strengths": match.strengths,
+            "gaps": match.gaps,
+            "flags": match.flags,
+            "integrity": list(integrity.findings),
+        }
+        scored.append((job, match.score, details, eligible))
 
     # --- Create Application rows for jobs above threshold ---
     created = 0
@@ -112,8 +122,9 @@ async def _match_applications(
         if pipeline is None:
             raise ValueError(f"PipelineRun {pipeline_run_id} not found")
 
-        for job, score, factors in scored:
-            if score >= threshold:
+        for job, score, details, eligible in scored:
+            accepted = eligible and score >= threshold
+            if accepted:
                 app = Application(
                     id=str(uuid.uuid4()),
                     user_id=user_id,
@@ -121,17 +132,19 @@ async def _match_applications(
                     pipeline_run_id=pipeline_run_id,
                     status="pending",
                     match_score=score,
+                    match_details=details,
                 )
                 session.add(app)
                 created += 1
 
             # Always log score (even below threshold) for analytics
             logger.info(
-                "Match: job=%s score=%.1f threshold=%.1f above=%s",
+                "Match: job=%s score=%.1f threshold=%.1f accepted=%s flags=%s",
                 job.id,
                 score,
                 threshold,
-                score >= threshold,
+                accepted,
+                details["flags"],
             )
 
         pipeline.steps = {

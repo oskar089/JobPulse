@@ -6,27 +6,15 @@ from dataclasses import dataclass, field
 import httpx
 
 from app.config import settings
-from app.matching.vocabulary import find_terms
+from app.matching.vocabulary import find_terms, profile_text
 from app.security.posting_integrity import fence_untrusted, inspect_posting
 
 logger = logging.getLogger(__name__)
 
 
-def _profile_text(profile: dict) -> str:
-    """Flatten every profile field that can legitimately support a claim."""
-    parts: list[str] = [*(profile.get("tech_stack") or []), *(profile.get("target_roles") or [])]
-    for skill in profile.get("skills") or []:
-        parts.append(skill.get("name", "") if isinstance(skill, dict) else str(skill))
-    for exp in profile.get("work_experience") or []:
-        if isinstance(exp, dict):
-            parts.extend(str(exp.get(key) or "") for key in ("role", "description", "company"))
-    parts.extend(str(profile.get(key) or "") for key in ("headline", "summary"))
-    return " ".join(parts)
-
-
 def find_unsupported_claims(letter: str, profile: dict) -> set[str]:
     """Technologies the letter mentions that nothing in the profile supports."""
-    return find_terms(letter) - find_terms(_profile_text(profile))
+    return find_terms(letter) - find_terms(profile_text(profile))
 
 
 def remove_unsupported_sentences(letter: str, terms: set[str]) -> str:
