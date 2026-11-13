@@ -10,11 +10,13 @@ from prometheus_client import make_asgi_app
 from sqlalchemy import text
 
 from app.applications.router import router as applications_router
+from app.ats.router import router as ats_router
 from app.auth.redis_client import AuthStoreUnavailableError
 from app.auth.router import router as auth_router
 from app.celery_app import celery_app
 from app.config import settings
 from app.database import engine
+from app.insights.router import router as insights_router
 from app.jobs.router import router as jobs_router
 from app.logging_config import configure_logging, get_logger
 from app.middleware.rate_limit import init_rate_limiting
@@ -96,6 +98,8 @@ app.add_middleware(
 
 # Routers
 app.include_router(applications_router, prefix=settings.api_prefix)
+app.include_router(ats_router, prefix=settings.api_prefix)
+app.include_router(insights_router, prefix=settings.api_prefix)
 app.include_router(auth_router, prefix=settings.api_prefix)
 app.include_router(portals_router, prefix=settings.api_prefix)
 app.include_router(profiles_router, prefix=settings.api_prefix)
