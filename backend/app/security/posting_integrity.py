@@ -74,7 +74,8 @@ def inspect_posting(raw: str) -> IntegrityReport:
         removed.append(match.group(0))
         return ""
 
-    stripped = _HIDDEN_ELEMENT.sub(_collect, _SCRIPT_STYLE.sub("", _HTML_COMMENT.sub(_collect, text)))
+    without_comments = _HTML_COMMENT.sub(_collect, text)
+    stripped = _HIDDEN_ELEMENT.sub(_collect, _SCRIPT_STYLE.sub("", without_comments))
     if stripped != text:
         findings.append("hidden_html")
         text = stripped

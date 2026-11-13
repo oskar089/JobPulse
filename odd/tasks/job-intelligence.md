@@ -14,10 +14,10 @@ Branch feat/job-intelligence. Backend only (API + Celery); no frontend changes.
 ## Tasks
 - T1 S1 posting_integrity + wiring | inline | commit 1
 - T2 S2 cover letter honesty | inline | commit 2
-- T3 S6 migration 007 + matching veto/details | inline | commit 3 (own commit: migration)
+- T3 S6 migration 007 + matching veto/details | worker | commit 3 (verified on throwaway Postgres: upgrade 001..007, downgrade 006, upgrade again; depends on user migration 006, still uncommitted)
 - T4 S4 stages + follow-ups | inline | commit 4
 - T5 S3 ATS + S7 insights + S5 contract | inline | commit 5
-- T6 README docs + full verify | inline | commit 6
+- T6 docs/job-intelligence.md + full verify | inline | commit 6
 
 ## Log
 L1: "Dale capo aplica todos los puntos y que todo quede prolijo y funcionando, tambien cuando termines me explicas como funciona"
