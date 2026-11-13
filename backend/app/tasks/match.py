@@ -10,6 +10,7 @@ from app.config import settings
 from app.database import async_session_factory
 from app.matching.engine import MatcherEngine
 from app.models import Application, PipelineRun, Profile, StoredJob
+from app.security.posting_integrity import inspect_posting
 from app.tasks import run_async
 
 logger = logging.getLogger(__name__)
@@ -83,13 +84,21 @@ async def _match_applications(
 
     # --- Score each job (no session needed) ---
     scored: list[tuple[StoredJob, float, dict]] = []
+    blocked = 0
     for job in jobs:
         if job.id in already_applied:
+            continue
+        integrity = inspect_posting(job.description)
+        if integrity.verdict == "blocked":
+            blocked += 1
+            logger.warning(
+                "Posting %s blocked by integrity gate: %s", job.id, ", ".join(integrity.findings)
+            )
             continue
         job_dict = {
             "title": job.title,
             "company": job.company,
-            "description": job.description,
+            "description": integrity.text,
             "location": job.location,
             "language": job.language,
         }
@@ -130,6 +139,7 @@ async def _match_applications(
             "match": {
                 "status": "completed",
                 "jobs_scored": len(scored),
+                "jobs_blocked": blocked,
                 "applications_created": created,
                 "threshold": threshold,
             },
@@ -142,4 +152,9 @@ async def _match_applications(
         created,
         threshold,
     )
-    return {"status": "completed", "jobs_scored": len(scored), "applications_created": created}
+    return {
+        "status": "completed",
+        "jobs_scored": len(scored),
+        "jobs_blocked": blocked,
+        "applications_created": created,
+    }
