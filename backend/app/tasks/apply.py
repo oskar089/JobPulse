@@ -63,6 +63,10 @@ async def _apply_to_job(
         "target_roles": profile.target_roles if profile else [],
         "tech_stack": profile.tech_stack if profile else [],
         "experience_level": profile.experience_level if profile else "professional",
+        "skills": (profile.skills or []) if profile else [],
+        "work_experience": (profile.work_experience or []) if profile else [],
+        "headline": (profile.headline or "") if profile else "",
+        "summary": (profile.summary or "") if profile else "",
     }
 
     # --- Generate cover letter ---
