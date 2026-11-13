@@ -16,6 +16,10 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scheduler.scheduled_pipeline_check",
         "schedule": crontab(minute="*/15"),
     },
+    "stale-application-follow-ups-daily": {
+        "task": "app.tasks.followups.check_stale_applications",
+        "schedule": crontab(hour=9, minute=0),
+    },
 }
 
 # Optional: human-readable timezone for the beat scheduler logs

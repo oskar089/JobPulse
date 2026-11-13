@@ -23,6 +23,7 @@ celery_app.conf.task_ignore_result = False
 # when beat runs standalone (celery -A app.celery_app beat)
 import app.celery_beat  # noqa: E402, F401
 import app.tasks.apply  # noqa: E402, F401
+import app.tasks.followups  # noqa: E402, F401
 import app.tasks.match  # noqa: E402, F401
 import app.tasks.notify  # noqa: E402, F401
 import app.tasks.orchestrator  # noqa: E402, F401

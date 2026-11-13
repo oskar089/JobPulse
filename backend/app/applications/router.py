@@ -7,6 +7,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.applications.schemas import ApplicationStatusUpdate
+from app.applications.stages import can_transition
 from app.auth.router import get_current_user_id
 from app.database import get_session
 from app.models import Application, Portal, StoredJob
@@ -28,7 +30,7 @@ async def list_applications(
 ):
     """Return the current user's applications, newest first.
 
-    Optionally filter by status (pending, applying, submitted, failed).
+    Optionally filter by any application stage (see app.applications.stages).
     """
     query = (
         select(Application)
@@ -80,13 +82,10 @@ async def list_applications(
     ]
 
 
-@router.get("/{application_id}")
-async def get_application(
-    application_id: UUIDPath,
-    user_id: str = Depends(get_current_user_id),
-    session: AsyncSession = Depends(get_session),
-):
-    """Return a single application with full detail."""
+async def _get_owned_application(
+    session: AsyncSession, application_id: str, user_id: str
+) -> Application:
+    """Load one of the user's applications with its job and portal, or raise 404."""
     result = await session.execute(
         select(Application)
         .options(
@@ -101,7 +100,11 @@ async def get_application(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Application not found",
         )
+    return app
 
+
+def _application_detail(app: Application) -> dict:
+    """Serialize an application with full job detail."""
     portal_name = (
         app.stored_job.portal.name if app.stored_job and app.stored_job.portal else "Unknown"
     )
@@ -127,3 +130,39 @@ async def get_application(
         "created_at": app.created_at.isoformat(),
         "updated_at": app.updated_at.isoformat(),
     }
+
+
+@router.get("/{application_id}")
+async def get_application(
+    application_id: UUIDPath,
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+):
+    """Return a single application with full detail."""
+    return _application_detail(await _get_owned_application(session, application_id, user_id))
+
+
+@router.patch("/{application_id}/status")
+async def update_application_status(
+    application_id: UUIDPath,
+    body: ApplicationStatusUpdate,
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_session),
+):
+    """Move an application to another stage; 409 when the transition is not allowed."""
+    app = await _get_owned_application(session, application_id, user_id)
+
+    if not can_transition(app.status, body.status):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot change application status from {app.status} to {body.status}",
+        )
+
+    if app.status != body.status:
+        app.follow_up_count = 0
+        app.last_follow_up_at = None
+    app.status = body.status.value
+    await session.commit()
+    await session.refresh(app, attribute_names=["updated_at"])
+
+    return _application_detail(app)
