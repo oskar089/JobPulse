@@ -18,9 +18,13 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Playwright browsers (Chromium only). System libraries are installed in the
-# runtime stage, which is where Chromium actually runs.
-RUN playwright install chromium
+# Playwright browsers (Chromium only). Chromium's system libraries are installed
+# in the runtime stage, where Chromium actually runs; the Playwright driver itself
+# (node) needs libatomic1, which the slim image lacks, in both stages.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && playwright install chromium
 
 # ---- Stage 2: Runtime -------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS runtime
@@ -40,6 +44,7 @@ COPY --from=builder /ms-playwright /ms-playwright
 # this distro), postgresql-client for pg_isready, curl and procps (pgrep) for
 # the Compose healthchecks
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
     && playwright install-deps chromium \
     && apt-get install -y --no-install-recommends postgresql-client curl procps \
     && rm -rf /var/lib/apt/lists/*
