@@ -24,7 +24,7 @@ def upgrade() -> None:
         sa.Column(
             "deal_breakers",
             postgresql.JSON(),
-            server_default=sa.text("'[]'::json"),
+            server_default=sa.text("'[]'"),
             nullable=False,
         ),
     )
