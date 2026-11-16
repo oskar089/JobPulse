@@ -23,12 +23,13 @@ if sys.platform == "win32":
 
     import uvicorn.loops.asyncio as _uvicorn_loop
 
-    _original_factory = _uvicorn_loop.asyncio_loop_factory  # noqa: F841
+    # Older Uvicorn releases do not expose the factory; the policy above suffices there.
+    if hasattr(_uvicorn_loop, "asyncio_loop_factory"):
 
-    def _patched_factory(use_subprocess: bool = False) -> type[asyncio.AbstractEventLoop]:
-        return asyncio.ProactorEventLoop
+        def _patched_factory(use_subprocess: bool = False) -> type[asyncio.AbstractEventLoop]:
+            return asyncio.ProactorEventLoop
 
-    _uvicorn_loop.asyncio_loop_factory = _patched_factory
+        _uvicorn_loop.asyncio_loop_factory = _patched_factory
 
 
 # ---------------------------------------------------------------------------
