@@ -11,6 +11,9 @@ from app.security.posting_integrity import fence_untrusted, inspect_posting
 
 logger = logging.getLogger(__name__)
 
+# A local LLM on CPU needs more than a minute to write a full letter.
+LLM_REQUEST_TIMEOUT_SECONDS = 180.0
+
 
 def find_unsupported_claims(letter: str, profile: dict) -> set[str]:
     """Technologies the letter mentions that nothing in the profile supports."""
@@ -124,7 +127,7 @@ class CoverLetterGenerator:
         for attempt in range(2):
             try:
                 api_key = settings.llm_api_key.encode("ascii", "ignore").decode()
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(timeout=LLM_REQUEST_TIMEOUT_SECONDS) as client:
                     response = await client.post(
                         settings.llm_api_url,
                         headers={"Authorization": f"Bearer {api_key}"},

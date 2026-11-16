@@ -187,3 +187,11 @@ class TestCVParserParseCV:
                 await parser.parse_cv(empty_path)
         finally:
             Path(empty_path).unlink(missing_ok=True)
+
+
+def test_education_item_accepts_missing_start_date() -> None:
+    from app.profiles.schemas import EducationItem
+
+    item = EducationItem(institution="SENA", degree="Technician", field="IT Support")
+
+    assert item.start_date == ""

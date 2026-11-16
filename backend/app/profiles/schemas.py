@@ -32,7 +32,7 @@ class EducationItem(BaseModel):
     institution: str
     degree: str
     field: str | None = None
-    start_date: str
+    start_date: str = ""
     end_date: str | None = None
     description: str | None = None
 
