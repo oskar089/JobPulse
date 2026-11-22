@@ -154,6 +154,11 @@ async def import_linkedin(
             raise HTTPException(
                 status_code=502, detail="LinkedIn scrape failed. Check the URL and try again."
             )
+        except Exception as e:
+            logger.exception("LinkedIn scraper crashed for URL %s", body.url)
+            raise HTTPException(
+                status_code=502, detail="LinkedIn scrape failed. Check the URL and try again."
+            ) from e
 
 
 @router.post("/import/infojobs", response_model=ImportedProfile)

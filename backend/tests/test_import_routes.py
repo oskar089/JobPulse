@@ -120,6 +120,28 @@ class TestImportLinkedIn:
         assert body["work_experience"][0]["company"] == "Acme Corp"
         assert body["linkedin_url"] == "https://linkedin.com/in/testuser"
 
+    async def test_import_linkedin_browser_failure_returns_502(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """A non-ValueError from the free scraper (e.g. Chromium cannot launch) is a 502."""
+        with (
+            patch.object(app_settings, "linkedin_api_key", ""),
+            patch(
+                "app.scrapers.profile_scraper.LinkedInProfileScraper.parse_profile",
+                new=AsyncMock(side_effect=RuntimeError("browser closed")),
+            ),
+        ):
+            resp = await async_client.post(
+                "/api/profiles/import/linkedin",
+                json={"url": "https://linkedin.com/in/testuser"},
+                headers=auth_headers,
+            )
+
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "LinkedIn scrape failed. Check the URL and try again."
+
     async def test_import_linkedin_invalid_url_returns_422(
         self,
         async_client: AsyncClient,
