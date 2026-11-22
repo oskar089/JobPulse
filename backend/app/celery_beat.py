@@ -2,7 +2,6 @@
 
 Defines the periodic schedule for pipeline checks.  The beat schedule is set
 directly on the shared `celery_app` instance so it's picked up by:
-  - ``celery_beat_start.py`` (combined worker + beat)
   - ``celery -A app.celery_app beat`` (standalone beat)
   - ``celery -A app.celery_app worker --beat`` (embedded beat)
 """

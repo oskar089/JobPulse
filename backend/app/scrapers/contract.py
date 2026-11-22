@@ -1,8 +1,7 @@
 """Built-in portal contract.
 
-Every built-in portal (the ``*_SELECTORS`` dicts in ``app.scrapers.builtin`` and
-the ``selectors`` of each entry in ``seed_portals.BUILTIN_PORTALS``) is a flat
-mapping from field name to CSS selector, consumed by
+Every built-in portal (the ``selectors`` of each entry in
+``seed_portals.BUILTIN_PORTALS``) is a flat mapping from field name to CSS selector, consumed by
 ``app.scrapers.engine.ScraperEngine``:
 
 Required keys (non-empty string):

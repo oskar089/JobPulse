@@ -1,13 +1,10 @@
 """S5 portal contract: every built-in portal must satisfy app.scrapers.contract."""
 
 import ast
-import importlib
-import pkgutil
 from pathlib import Path
 
 import pytest
 
-import app.scrapers.builtin as builtin_package
 from app.scrapers.contract import validate_selectors
 
 SEED_FILE = Path(__file__).resolve().parents[1] / "seed_portals.py"
@@ -19,16 +16,6 @@ VALID = {
     "description": None,
     "location": "span.loc",
 }
-
-
-def _builtin_selector_sets() -> list[tuple[str, dict]]:
-    found = []
-    for module_info in pkgutil.iter_modules(builtin_package.__path__):
-        module = importlib.import_module(f"{builtin_package.__name__}.{module_info.name}")
-        for attr, value in vars(module).items():
-            if attr.endswith("_SELECTORS"):
-                found.append((f"{module_info.name}.{attr}", value))
-    return found
 
 
 def _seed_portals() -> list[dict]:
@@ -43,19 +30,6 @@ def _seed_portals() -> list[dict]:
         ):
             return ast.literal_eval(node.value)
     pytest.fail("seed_portals.py no longer defines a literal BUILTIN_PORTALS list")
-
-
-BUILTIN_SETS = _builtin_selector_sets()
-
-
-def test_builtin_modules_are_discovered():
-    names = {name.split(".")[0] for name, _ in BUILTIN_SETS}
-    assert {"bumeran", "computrabajo", "infojobs", "linkedin"} <= names
-
-
-@pytest.mark.parametrize(("name", "selectors"), BUILTIN_SETS, ids=[n for n, _ in BUILTIN_SETS])
-def test_builtin_selectors_satisfy_contract(name, selectors):
-    assert validate_selectors(selectors) == []
 
 
 def test_seeded_builtin_portals_satisfy_contract():
