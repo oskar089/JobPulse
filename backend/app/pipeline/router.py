@@ -14,6 +14,7 @@ from app.middleware.rate_limit import limiter
 from app.models import PipelineRun, Portal
 from app.path_params import UUIDPath
 from app.portals.dedup import dedupe_portals_by_name
+from app.portals.preferences import effective_is_enabled, join_user_preference
 from app.tasks.orchestrator import run_pipeline as run_pipeline_task
 
 logger = logging.getLogger(__name__)
@@ -71,8 +72,8 @@ async def trigger_pipeline(
     # Get all enabled portals for this user (including built-in), deduplicated by name.
     # User-owned portals override built-in ones to prevent duplicate runs.
     result = await session.execute(
-        select(Portal).where(
-            Portal.is_enabled,
+        join_user_preference(select(Portal), user_id).where(
+            effective_is_enabled(),
             (Portal.user_id == user_id) | (Portal.user_id.is_(None)),
         )
     )

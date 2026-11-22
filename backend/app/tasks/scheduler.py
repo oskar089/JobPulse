@@ -8,11 +8,11 @@ creates a PipelineRun record per portal, and dispatches the orchestrator.
 import logging
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.celery_app import celery_app
 from app.database import async_session_factory
-from app.models import PipelineRun, Portal
+from app.models import PipelineRun, Portal, UserPortalPreference
 from app.tasks import run_async
 
 logger = logging.getLogger(__name__)
@@ -27,10 +27,22 @@ def scheduled_pipeline_check() -> dict:
 async def _scheduled_pipeline_check() -> dict:
     """Core logic: query enabled portals, group by user, create & dispatch runs."""
     async with async_session_factory() as session:
+        # Built-in portals are loaded even when disabled: a user preference can enable them.
         result = await session.execute(
-            select(Portal).where(Portal.is_enabled),
+            select(Portal).where(or_(Portal.is_enabled, Portal.user_id.is_(None))),
         )
         portals_raw = result.scalars().all()
+        preferences_result = await session.execute(
+            select(
+                UserPortalPreference.user_id,
+                UserPortalPreference.portal_id,
+                UserPortalPreference.is_enabled,
+            )
+        )
+        preferences = {
+            (pref_user_id, portal_id): is_enabled
+            for pref_user_id, portal_id, is_enabled in preferences_result.all()
+        }
 
     if not portals_raw:
         logger.info("No enabled portals found — skipping scheduled check")
@@ -56,7 +68,8 @@ async def _scheduled_pipeline_check() -> dict:
         # app/pipeline/router.py trigger_pipeline).
         seen: dict[str, Portal] = {}
         for p in builtin_portals:
-            seen[p.name] = p
+            if preferences.get((user_id, p.id), p.is_enabled):
+                seen[p.name] = p
         for p in user_portals:
             if p.name in seen:
                 existing = seen[p.name]

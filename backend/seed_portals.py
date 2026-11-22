@@ -92,18 +92,16 @@ async def seed() -> None:
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async with factory() as session:
-        # Check if any builtin portals already exist
-        result = await session.execute(
-            select(Portal.id).where(Portal.is_builtin.is_(True)).limit(1)
-        )
-        existing = result.scalar_one_or_none()
+        result = await session.execute(select(Portal.name).where(Portal.is_builtin.is_(True)))
+        existing_names = set(result.scalars().all())
+        missing = [p for p in BUILTIN_PORTALS if p["name"] not in existing_names]
 
-        if existing:
+        if not missing:
             print("✅ Built-in portals already exist, skipping seed.")
             await engine.dispose()
             return
 
-        for p in BUILTIN_PORTALS:
+        for p in missing:
             portal = Portal(
                 name=p["name"],
                 base_url=p["base_url"],
@@ -117,7 +115,7 @@ async def seed() -> None:
             print(f"  + {p['name']} ({'enabled' if portal.is_enabled else 'disabled'})")
 
         await session.commit()
-        print(f"\n✅ Seeded {len(BUILTIN_PORTALS)} built-in portals.")
+        print(f"\n✅ Seeded {len(missing)} built-in portals.")
 
     await engine.dispose()
 

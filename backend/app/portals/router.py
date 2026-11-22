@@ -8,9 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.router import get_current_user_id
 from app.database import get_session
 from app.middleware.rate_limit import limiter
-from app.models import Portal
+from app.models import Portal, UserPortalPreference
 from app.path_params import UUIDPath
 from app.portals.dedup import dedupe_portals_by_name
+from app.portals.preferences import effective_is_enabled, join_user_preference
 from app.portals.schemas import PortalCreate, PortalResponse, PortalUpdate
 from app.scrapers.engine import PortalSelectors as EngineSelectors
 from app.scrapers.engine import ScraperEngine
@@ -64,6 +65,11 @@ def _assert_owner(portal: Portal, user_id: str) -> None:
         )
 
 
+def _response_for(portal: Portal, is_enabled: bool) -> PortalResponse:
+    """Serialize a portal with the enabled state the current user sees."""
+    return PortalResponse.model_validate(portal).model_copy(update={"is_enabled": is_enabled})
+
+
 @router.get("", response_model=list[PortalResponse])
 async def list_portals(
     user_id: str = Depends(get_current_user_id),
@@ -75,7 +81,7 @@ async def list_portals(
     the user's version wins (they may have customized selectors).
     """
     result = await session.execute(
-        select(Portal)
+        join_user_preference(select(Portal, effective_is_enabled()), user_id)
         .where(
             or_(
                 Portal.user_id == user_id,
@@ -84,7 +90,12 @@ async def list_portals(
         )
         .order_by(Portal.name),
     )
-    return dedupe_portals_by_name(result.scalars().all())
+    rows = result.all()
+    enabled_by_id = {portal.id: is_enabled for portal, is_enabled in rows}
+    return [
+        _response_for(portal, enabled_by_id[portal.id])
+        for portal in dedupe_portals_by_name(portal for portal, _ in rows)
+    ]
 
 
 @router.post("", response_model=PortalResponse, status_code=status.HTTP_201_CREATED)
@@ -172,12 +183,33 @@ async def toggle_portal(
     user_id: str = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
 ):
-    """Toggle the enabled/disabled state of a portal (owner only)."""
-    portal = await _get_portal_or_404(portal_id, session)
-    _assert_owner(portal, user_id)
+    """Toggle a portal's enabled state.
 
+    Built-in portals are shared, so the toggle is stored as the current user's
+    preference; user-owned portals are toggled directly (owner only).
+    """
+    portal = await _get_portal_or_404(portal_id, session)
+    if portal.is_builtin:
+        preference = await session.scalar(
+            select(UserPortalPreference).where(
+                UserPortalPreference.user_id == user_id,
+                UserPortalPreference.portal_id == portal.id,
+            )
+        )
+        if preference is None:
+            preference = UserPortalPreference(
+                user_id=user_id, portal_id=portal.id, is_enabled=not portal.is_enabled
+            )
+            session.add(preference)
+        else:
+            preference.is_enabled = not preference.is_enabled
+        await session.flush()
+        return _response_for(portal, preference.is_enabled)
+
+    _assert_owner(portal, user_id)
     portal.is_enabled = not portal.is_enabled
     await session.flush()
+    await session.refresh(portal)
     return portal
 
 
