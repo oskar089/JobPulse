@@ -237,3 +237,28 @@ class TestPipelineRespectsPreference:
             (builtin_portal.id, other_user.id),
             (disabled_builtin.id, test_user.id),
         }
+
+    async def test_scheduled_check_includes_users_with_only_builtin_preferences(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+        test_user,
+        auth_headers: dict[str, str],
+    ) -> None:
+        from app.tasks.scheduler import _scheduled_pipeline_check
+
+        disabled_builtin = _portal(None, is_builtin=True, is_enabled=False)
+        await _add(db_session, disabled_builtin)
+        await async_client.patch(f"/api/portals/{disabled_builtin.id}/toggle", headers=auth_headers)
+
+        factory = async_sessionmaker(bind=db_session.bind, expire_on_commit=False)
+        with (
+            patch("app.tasks.scheduler.async_session_factory", factory),
+            patch("app.tasks.orchestrator.run_pipeline", MagicMock()),
+        ):
+            await _scheduled_pipeline_check()
+
+        result = await db_session.execute(
+            select(PipelineRun.user_id).where(PipelineRun.portal_id == disabled_builtin.id)
+        )
+        assert result.scalars().all() == [test_user.id]

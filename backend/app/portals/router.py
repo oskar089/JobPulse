@@ -2,7 +2,8 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import or_, select
+from sqlalchemy import not_, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import get_current_user_id
@@ -177,6 +178,19 @@ async def delete_portal(
     await session.flush()
 
 
+async def _flip_preference(session: AsyncSession, user_id: str, portal_id: str) -> bool | None:
+    """Atomically negate the user's preference; return the new value, or None if absent."""
+    return await session.scalar(
+        update(UserPortalPreference)
+        .where(
+            UserPortalPreference.user_id == user_id,
+            UserPortalPreference.portal_id == portal_id,
+        )
+        .values(is_enabled=not_(UserPortalPreference.is_enabled))
+        .returning(UserPortalPreference.is_enabled)
+    )
+
+
 @router.patch("/{portal_id}/toggle", response_model=PortalResponse)
 async def toggle_portal(
     portal_id: UUIDPath,
@@ -190,21 +204,20 @@ async def toggle_portal(
     """
     portal = await _get_portal_or_404(portal_id, session)
     if portal.is_builtin:
-        preference = await session.scalar(
-            select(UserPortalPreference).where(
-                UserPortalPreference.user_id == user_id,
-                UserPortalPreference.portal_id == portal.id,
-            )
-        )
-        if preference is None:
-            preference = UserPortalPreference(
-                user_id=user_id, portal_id=portal.id, is_enabled=not portal.is_enabled
-            )
-            session.add(preference)
-        else:
-            preference.is_enabled = not preference.is_enabled
-        await session.flush()
-        return _response_for(portal, preference.is_enabled)
+        is_enabled = await _flip_preference(session, user_id, portal.id)
+        if is_enabled is None:
+            try:
+                async with session.begin_nested():
+                    session.add(
+                        UserPortalPreference(
+                            user_id=user_id, portal_id=portal.id, is_enabled=not portal.is_enabled
+                        )
+                    )
+                is_enabled = not portal.is_enabled
+            except IntegrityError:
+                # A concurrent toggle created the row first; flip that row instead.
+                is_enabled = await _flip_preference(session, user_id, portal.id)
+        return _response_for(portal, bool(is_enabled))
 
     _assert_owner(portal, user_id)
     portal.is_enabled = not portal.is_enabled

@@ -54,6 +54,9 @@ async def _scheduled_pipeline_check() -> dict:
     for p in portals_raw:
         if p.user_id is not None:
             user_portals_map.setdefault(p.user_id, []).append(p)
+    # Users who own no portal still run the built-ins they enabled for themselves.
+    for pref_user_id, _portal_id in (key for key, enabled in preferences.items() if enabled):
+        user_portals_map.setdefault(pref_user_id, [])
 
     if not user_portals_map:
         logger.info("No user-owned portals found — skipping scheduled check")
