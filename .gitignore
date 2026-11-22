@@ -61,5 +61,10 @@ backend/test.db
 
 # Local dev databases and tool caches
 *.db
+*.db.bak*
 .ruff_cache/
 .pi/
+
+# Pi agent harness plugins (repository root only)
+/package.json
+/package-lock.json

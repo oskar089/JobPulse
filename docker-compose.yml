@@ -56,8 +56,11 @@ services:
     volumes:
       - redis_data:/data
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      # redis-cli reads the password from here instead of the process arguments
+      REDISCLI_AUTH: "${REDIS_PASSWORD}"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -96,9 +99,10 @@ services:
       # Only the API service applies Alembic migrations on startup
       RUN_MIGRATIONS: "true"
 
-      # App config (override via .env). DEBUG is derived from APP_ENV.
+      # App config (override via .env). DEBUG is derived from APP_ENV:
+      # production keeps debug off, cookies Secure and API docs hidden.
       APP_NAME: "${APP_NAME:-Search Jobs}"
-      APP_ENV: "${APP_ENV:-development}"
+      APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       APP_URL: "${APP_URL:-http://localhost:5173}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
@@ -172,7 +176,7 @@ services:
       POSTGRES_USER: "${POSTGRES_USER}"
 
       APP_NAME: "${APP_NAME:-Search Jobs}"
-      APP_ENV: "${APP_ENV:-development}"
+      APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
 
@@ -244,7 +248,7 @@ services:
       POSTGRES_USER: "${POSTGRES_USER}"
 
       APP_NAME: "${APP_NAME:-Search Jobs}"
-      APP_ENV: "${APP_ENV:-development}"
+      APP_ENV: "${APP_ENV:-production}"
 
       JWT_SECRET: "${JWT_SECRET}"
 
@@ -292,11 +296,11 @@ services:
     restart: unless-stopped
     ports:
       # Local access only; put a TLS-terminating reverse proxy in front for public use
-      - "127.0.0.1:5173:80"
+      - "127.0.0.1:5173:8080"
     depends_on:
       - backend
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 3

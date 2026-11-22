@@ -40,26 +40,20 @@ repos:
         ]
         args: ["--strict", "--show-error-codes", "--pretty"]
         types_or: [python, pyi]
-        exclude: ^tests/
+        exclude: ^backend/tests/
 
   # ---------------------------------------------------------------------
   # TypeScript/JavaScript (Frontend) - eslint, prettier
   # ---------------------------------------------------------------------
-  - repo: https://github.com/pre-commit/mirrors-eslint
-    rev: "v9.10.0"
+  # Runs the frontend's own ESLint so its flat config and plugin versions apply
+  - repo: local
     hooks:
       - id: eslint
         name: ESLint
-        types_or: [javascript, jsx, ts, tsx]
-        additional_dependencies:
-          - eslint@9.10.0
-          - "@typescript-eslint/parser@8.0.0"
-          - "@typescript-eslint/eslint-plugin@8.0.0"
-          - "eslint-plugin-react@7.37.0"
-          - "eslint-plugin-react-hooks@5.0.0"
-          - "eslint-plugin-jsx-a11y@6.10.0"
-        args: ["--max-warnings=0"]
-        exclude: ^frontend/node_modules/
+        entry: bash -c 'cd frontend && npx eslint --max-warnings=0 .'
+        language: system
+        files: ^frontend/.*\.(ts|tsx|js|jsx|mjs)$
+        pass_filenames: false
 
   - repo: https://github.com/pre-commit/mirrors-prettier
     rev: "v4.0.0-alpha.8"

@@ -23,6 +23,9 @@ test.db
 # Local data (uploads are persisted via a named volume)
 uploads/
 *.db
+*.db.bak*
+# Stored browser sessions (e.g. linkedin_auth.json)
+*auth*.json
 *.sqlite3
 *.log
 

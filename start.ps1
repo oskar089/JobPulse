@@ -23,10 +23,15 @@ Write-Host ""
 
 # ---- Check prerequisites ----
 Write-Host "== check Redis..." -NoNewline
+# A failing native command sets $LASTEXITCODE instead of throwing, so check both.
+$redisUp = $false
 try {
     $null = redis-cli ping 2>&1
+    $redisUp = $LASTEXITCODE -eq 0
+} catch {}
+if ($redisUp) {
     Write-Host " OK" -ForegroundColor Green
-} catch {
+} else {
     Write-Host " NOT RUNNING" -ForegroundColor Yellow
     Write-Host "  -> Start Redis manually or the app will still work (no background tasks)" -ForegroundColor Yellow
 }

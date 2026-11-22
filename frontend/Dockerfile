@@ -17,9 +17,8 @@ COPY . .
 RUN npm run build
 
 # ---- Stage 2: Serve --------------------------------------------------------
-# The nginx master process starts as root only to bind port 80; worker
-# processes that handle requests run as the unprivileged "nginx" user.
-FROM nginx:1.27-alpine
+# The unprivileged image runs every nginx process as a non-root user on port 8080.
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 # Copy built assets from stage 1
 COPY --from=build /app/dist /usr/share/nginx/html
@@ -27,6 +26,6 @@ COPY --from=build /app/dist /usr/share/nginx/html
 # Custom nginx config (SPA fallback, caching, gzip, security headers)
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 
-EXPOSE 80
+EXPOSE 8080
 
 CMD ["nginx", "-g", "daemon off;"]

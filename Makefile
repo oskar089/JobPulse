@@ -1,12 +1,12 @@
-# JobPulse - Common Development Commands
+# Search Jobs - Common Development Commands
 # Usage: make <target>
 # See also: .github/workflows/ci.yml for CI equivalents
 
-.PHONY: help dev backend-dev frontend-dev test lint typecheck format build docker-up docker-down clean install-hooks
+.PHONY: help dev backend-dev frontend-dev worker-dev beat-dev \n	docker-up docker-up-beat docker-down docker-down-v docker-logs docker-build docker-ps \n	test test-backend test-frontend lint typecheck format install install-hooks \n	db-migrate db-revision clean
 
 # Default target
 help:
-	@echo "JobPulse Development Commands"
+	@echo "Search Jobs Development Commands"
 	@echo ""
 	@echo "Development:"
 	@echo "  make dev           - Start all services (backend + frontend + workers)"
@@ -36,7 +36,6 @@ help:
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make clean         - Clean build artifacts and caches"
-	@echo "  make generate-api  - Generate TypeScript types from OpenAPI schema"
 	@echo "  make db-migrate    - Run Alembic migrations"
 	@echo "  make db-revision   - Create new migration (usage: make db-revision MSG='add column')"
 
@@ -90,7 +89,7 @@ test-backend:
 	cd backend && uv run pytest -v --tb=short
 
 test-frontend:
-	cd frontend && npm run test 2>/dev/null || echo "No frontend tests configured yet"
+	cd frontend && npm run test
 
 lint:
 	cd backend && uv run ruff check .
@@ -98,7 +97,7 @@ lint:
 
 typecheck:
 	cd backend && uv run mypy app
-	cd frontend && npx tsc --noEmit
+	cd frontend && npm run typecheck
 
 format:
 	cd backend && uv run ruff format .
@@ -117,9 +116,6 @@ install-hooks:
 # =========================================================================
 # Utilities
 # =========================================================================
-generate-api:
-	cd frontend && npm run generate:api
-
 db-migrate:
 	cd backend && uv run alembic upgrade head
 
