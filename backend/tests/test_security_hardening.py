@@ -148,9 +148,7 @@ class TestPasswordLimits:
         hashed = hash_password("Correct1Horse")
         assert verify_password("A1" * 40, hashed) is False
 
-    async def test_register_rejects_password_over_72_bytes(
-        self, async_client: AsyncClient
-    ) -> None:
+    async def test_register_rejects_password_over_72_bytes(self, async_client: AsyncClient) -> None:
         response = await async_client.post(
             "/api/auth/register",
             json={"email": "long@example.com", "password": "A1" + "x" * 80},

@@ -20,12 +20,13 @@ from app.config import settings
 # Global rate limits (apply to all endpoints unless overridden)
 # Format: "rate/period" e.g., "100/minute", "1000/hour"
 GLOBAL_RATE_LIMITS: list[str] = [
-    "200/minute",   # General API limit
-    "1000/hour",    # Hourly burst protection
+    "200/minute",  # General API limit
+    "1000/hour",  # Hourly burst protection
 ]
 
 # Stricter limits for auth endpoints (defined in auth/router.py via @limiter.limit)
 # These are in addition to global limits
+
 
 def _get_client_ip(request: Request) -> str:
     """Use the connection peer; untrusted forwarding headers are spoofable."""

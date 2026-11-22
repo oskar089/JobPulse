@@ -50,9 +50,7 @@ async def _create_user(factory, preferences: dict | None = None) -> str:
         return user.id
 
 
-async def _create_application(
-    factory, user_id: str, language: str = "en", **fields
-) -> str:
+async def _create_application(factory, user_id: str, language: str = "en", **fields) -> str:
     async with factory() as session:
         portal = Portal(
             user_id=user_id,
@@ -274,9 +272,7 @@ class TestRegistration:
         task_name = "app.tasks.followups.check_stale_applications"
         assert task_name in celery_app.tasks
         entries = [
-            entry
-            for entry in celery_app.conf.beat_schedule.values()
-            if entry["task"] == task_name
+            entry for entry in celery_app.conf.beat_schedule.values() if entry["task"] == task_name
         ]
         assert len(entries) == 1
         schedule = entries[0]["schedule"]

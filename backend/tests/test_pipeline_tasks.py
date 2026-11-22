@@ -171,7 +171,6 @@ class TestMatchTask:
         assert created == 1
         assert await _status(session_factory, pipeline.id) == "matching"
 
-
     async def test_blocked_posting_is_never_matched(self, session_factory, pipeline) -> None:
         from app.tasks.match import _match_applications
 
@@ -233,9 +232,9 @@ class TestMatchTask:
 
         assert result["jobs_scored"] == 1
         assert result["applications_created"] == 0
-        assert await _count(
-            session_factory, Application, Application.user_id == pipeline.user_id
-        ) == 0
+        assert (
+            await _count(session_factory, Application, Application.user_id == pipeline.user_id) == 0
+        )
 
     async def test_created_application_stores_match_details(
         self, session_factory, pipeline
@@ -460,16 +459,12 @@ class TestApiContracts:
         )
         db_session.add(job)
         await db_session.flush()
-        application = Application(
-            user_id=test_user.id, stored_job_id=job.id, match_details=details
-        )
+        application = Application(user_id=test_user.id, stored_job_id=job.id, match_details=details)
         db_session.add(application)
         await db_session.commit()
 
         listed = await async_client.get("/api/applications", headers=auth_headers)
-        detail = await async_client.get(
-            f"/api/applications/{application.id}", headers=auth_headers
-        )
+        detail = await async_client.get(f"/api/applications/{application.id}", headers=auth_headers)
 
         assert listed.status_code == 200
         assert listed.json()[0]["match_details"] == details

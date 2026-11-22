@@ -17,10 +17,7 @@ FENCE_OPEN = "<<<UNTRUSTED_POSTING>>>"
 FENCE_CLOSE = "<<<END_UNTRUSTED_POSTING>>>"
 
 # Zero-width, bidi-control and BOM characters, plus C0/C1 controls except \n and \t.
-_INVISIBLE = re.compile(
-    "[​-‏‪-‮⁠-⁤﻿­"
-    "\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]"
-)
+_INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤﻿­\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _SCRIPT_STYLE = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
 _HIDDEN_STYLE = (

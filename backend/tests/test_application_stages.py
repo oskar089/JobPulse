@@ -127,9 +127,7 @@ class TestStatusEndpoint:
             json={"status": "interview"},
             headers=auth_headers,
         )
-        detail = await async_client.get(
-            f"/api/applications/{application.id}", headers=auth_headers
-        )
+        detail = await async_client.get(f"/api/applications/{application.id}", headers=auth_headers)
 
         assert response.status_code == 200
         body = response.json()
@@ -169,7 +167,9 @@ class TestStatusEndpoint:
         )
 
         assert response.status_code == 409
-        assert response.json()["detail"] == "Cannot change application status from submitted to hired"
+        assert (
+            response.json()["detail"] == "Cannot change application status from submitted to hired"
+        )
         await db_session.refresh(application)
         assert application.status == "submitted"
         assert application.follow_up_count == 1
