@@ -14,6 +14,8 @@ from app.tasks import run_async
 
 logger = logging.getLogger(__name__)
 
+_SCRAPE_FAILED = "Scraping the portal failed. Check its URL and selectors."
+
 
 def sanitize(text: str | None) -> str:
     """Strip control characters from scraped text fields."""
@@ -93,9 +95,9 @@ async def _scrape_portal(
             if pipeline:
                 pipeline.status = "failed"
                 pipeline.error_step = "scrape"
-                pipeline.error_msg = str(exc)
+                pipeline.error_msg = _SCRAPE_FAILED
                 await session.commit()
-        return {"status": "failed", "error": str(exc), "jobs_found": 0}
+        return {"status": "failed", "error": _SCRAPE_FAILED, "jobs_found": 0}
 
     # --- Persist new StoredJobs ---
     stored = 0

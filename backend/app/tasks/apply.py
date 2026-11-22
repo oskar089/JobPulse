@@ -85,7 +85,7 @@ async def _apply_to_job(
         logger.error("Cover letter generation failed for app %s: %s", application_id, exc)
         return await _fail_application(
             application_id,
-            f"Cover letter generation failed: {exc}",
+            "Cover letter generation failed.",
             pipeline_run_id,
         )
 
@@ -110,7 +110,7 @@ async def _apply_to_job(
         logger.error("Auto-apply failed for app %s: %s", application_id, exc)
         return await _fail_application(
             application_id,
-            f"Auto-apply error: {exc}",
+            "Automatic application failed.",
             pipeline_run_id,
         )
 

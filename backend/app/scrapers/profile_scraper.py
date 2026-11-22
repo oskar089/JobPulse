@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.profiles.schemas import ImportedProfile, SkillItem
+from app.security.browser_guard import install_request_guard
 
 if TYPE_CHECKING:
     from playwright.async_api import Page as PwPage
@@ -227,7 +228,7 @@ class InfojobsProfileScraper(ProfileScraper):
                     "Chrome/125.0.0.0 Safari/537.36"
                 ),
             )
-            page = await context.new_page()
+            page = await (await install_request_guard(context)).new_page()
 
             try:
                 await page.goto(url, timeout=30000, wait_until="domcontentloaded")
@@ -342,7 +343,7 @@ class LinkedInProfileScraper(ProfileScraper):
             # Inject anti-headless stealth script on every page
             await context.add_init_script(_STEALTH_SCRIPT)
 
-            page = await context.new_page()
+            page = await (await install_request_guard(context)).new_page()
 
             try:
                 # --- Optional login (fresh, not needed if auth_file works) ---

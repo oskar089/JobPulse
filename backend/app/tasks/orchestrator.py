@@ -123,10 +123,10 @@ async def _run_pipeline(pipeline_run_id: str) -> dict:
 
         # --- Step 5: Mark completed ---
         return await _set_pipeline_completed(pipeline_run_id)
-    except Exception as exc:
+    except Exception:
         # Never leave a run stuck in an active status when a step raises
         logger.exception("Pipeline %s crashed at step '%s'", pipeline_run_id, step)
-        return await _set_pipeline_failed(pipeline_run_id, step, str(exc))
+        return await _set_pipeline_failed(pipeline_run_id, step, f"Unexpected error during {step}.")
 
 
 async def _set_pipeline_status(pipeline_run_id: str, status: str) -> None:

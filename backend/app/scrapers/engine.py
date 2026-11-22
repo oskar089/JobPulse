@@ -6,12 +6,12 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.scrapers.stealth import apply_stealth, calculate_backoff
-from app.security.url_guard import UnsafeURLError, assert_public_url
+from app.security.browser_guard import RequestGuard, install_request_guard
+from app.security.url_guard import assert_public_url
 
 logger = logging.getLogger(__name__)
 
 # Browser-internal URLs that never leave the page, so they cannot reach the network.
-_INLINE_SCHEMES = ("data:", "blob:", "about:")
 
 # Query parameters that vary between page loads without identifying the job.
 _TRACKING_PARAMS = frozenset({"ebp", "lc", "pagenum", "position", "refid", "trackingid", "trk"})
@@ -46,6 +46,11 @@ class ScrapedJob:
     salary_range: str | None = None
     posted_at: str | None = None  # Kept as string for flexibility across portals
     language: str = "en"
+
+
+def _is_linkedin_url(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").lower()
+    return host == "linkedin.com" or host.endswith(".linkedin.com")
 
 
 def _is_tracking_param(name: str) -> bool:
@@ -163,7 +168,7 @@ class ScraperEngine:
         """
         return await self.scrape(url, selectors, max_results=10)
 
-    async def _login_linkedin(self, context: Any) -> None:
+    async def _login_linkedin(self, guard: RequestGuard) -> None:
         """Log into LinkedIn before scraping, if credentials are configured.
 
         LinkedIn's login page uses dynamic Sdui-generated field IDs,
@@ -171,7 +176,7 @@ class ScraperEngine:
         """
         if not self._linkedin_email or not self._linkedin_password:
             return
-        page = await context.new_page()
+        page = await guard.new_page()
         try:
             logger.info("Logging into LinkedIn...")
             await page.goto("https://www.linkedin.com/login", timeout=self.timeout)
@@ -222,7 +227,7 @@ class ScraperEngine:
         )
 
         try:
-            await context.route("**/*", self._guard_request)
+            guard = await install_request_guard(context)
 
             # Inject stealth before any navigation (Task 5.2)
             if use_stealth:
@@ -233,12 +238,12 @@ class ScraperEngine:
                     # Continue without stealth — don't break the scrape
 
             # LinkedIn login (if configured)
-            if "linkedin.com" in url:
-                await self._login_linkedin(context)
+            if _is_linkedin_url(url):
+                await self._login_linkedin(guard)
 
             page = None
             try:
-                page = await context.new_page()
+                page = await guard.new_page()
                 await page.goto(url, timeout=self.timeout, wait_until="domcontentloaded")
 
                 # Wait for the job card container to appear
@@ -263,20 +268,6 @@ class ScraperEngine:
                     await page.close()
         finally:
             await context.close()
-
-    @staticmethod
-    async def _guard_request(route: Any) -> None:
-        """Abort any browser request (including redirects) to a non-public host."""
-        if route.request.url.startswith(_INLINE_SCHEMES):
-            await route.continue_()
-            return
-        try:
-            await assert_public_url(route.request.url)
-        except UnsafeURLError:
-            logger.warning("Blocked browser request to non-public URL: %s", route.request.url)
-            await route.abort("blockedbyclient")
-            return
-        await route.continue_()
 
     async def _extract_job(
         self,
