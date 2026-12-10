@@ -94,8 +94,7 @@ celery -A app.celery_app worker --loglevel=info
 # Frontend (separate terminal, from the repository root)
 cd frontend
 npm install
-# Vite has no /api proxy: set VITE_API_URL=http://localhost:8000/api
-# in your shell (or frontend/.env.local), then run:
+# Vite proxies /api to http://localhost:8000 (override with VITE_PROXY_TARGET):
 npm run dev
 ```
 
