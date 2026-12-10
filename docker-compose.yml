@@ -212,9 +212,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # Wait until the API has applied migrations
+      # service_started, not service_healthy: the API /health probes Celery, so a
+      # healthy gate would deadlock a cold start (the worker waits for the API,
+      # the API reports 503 until a worker answers).
       backend:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "celery -A app.celery_app inspect ping >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -268,9 +270,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      # Wait until the API has applied migrations
+      # service_started, not service_healthy: the API /health probes Celery, so a
+      # healthy gate would deadlock a cold start (the worker waits for the API,
+      # the API reports 503 until a worker answers).
       backend:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'celery.*beat' >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -284,7 +288,7 @@ services:
           memory: "256M"
     networks:
       - internal
-    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info"]
+    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
 
   # --------------------------------------------------------------------------
   # Frontend — React / Vite (production build served by nginx)
