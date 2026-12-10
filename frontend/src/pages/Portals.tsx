@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { listPortals, createPortal, updatePortal, deletePortal, togglePortal, dryRunPortal } from "../lib/portals";
 import { Card } from "../components/ui/Card";
@@ -18,6 +18,8 @@ export default function PortalsPage() {
   const [dryRunId, setDryRunId] = useState<string | null>(null);
   const [dryRunResult, setDryRunResult] = useState<{ jobs: DryRunJob[]; error?: string } | null>(null);
   const [dryRunLoading, setDryRunLoading] = useState(false);
+  // Tracks the portal whose dry run is current so late responses for another portal are ignored.
+  const activeDryRunId = useRef<string | null>(null);
 
   const { data: portals, isLoading, isError } = useQuery({
     queryKey: ["portals"],
@@ -84,22 +86,26 @@ export default function PortalsPage() {
   };
 
   const handleDryRun = async (id: string) => {
+    activeDryRunId.current = id;
     setDryRunId(id);
     setDryRunLoading(true);
     setDryRunResult(null);
+    let result: { jobs: DryRunJob[]; error?: string };
     try {
-      const result = await dryRunPortal(id);
-      setDryRunResult(result);
+      result = await dryRunPortal(id);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Dry run failed";
-      setDryRunResult({ jobs: [], error: message });
-    } finally {
-      setDryRunLoading(false);
+      result = { jobs: [], error: message };
     }
+    if (activeDryRunId.current !== id) return;
+    setDryRunResult(result);
+    setDryRunLoading(false);
   };
 
   const closeDryRun = () => {
+    activeDryRunId.current = null;
     setDryRunId(null);
+    setDryRunLoading(false);
     setDryRunResult(null);
   };
 

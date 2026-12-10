@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Outlet, useNavigate, useLocation, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../context/AuthContext";
-import { cn } from "../lib/utils";
+import { cn, focusRing } from "../lib/utils";
 import { listNotifications } from "../lib/notifications";
 import {
   LayoutDashboard,
@@ -26,9 +26,6 @@ interface NavItem {
   path: string;
   icon: LucideIcon;
 }
-
-const focusRing =
-  "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-800";
 
 function getNavItems(userRole?: string): NavItem[] {
   return [

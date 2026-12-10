@@ -44,6 +44,7 @@ export function App() {
                 </Route>
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
               </Route>
+              <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </AuthProvider>
         </BrowserRouter>

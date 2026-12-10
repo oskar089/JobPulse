@@ -29,6 +29,9 @@ const SUCCESS_MESSAGE_MS = 3000;
 export default function ProfilePage() {
   const queryClient = useQueryClient();
   const [success, setSuccess] = useState("");
+  const successTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  // True while the preferences form holds edits not yet saved, so refetches don't overwrite them.
+  const [isFormDirty, setIsFormDirty] = useState(false);
   const [form, setForm] = useState<Profile>({
     id: "",
     user_id: "",
@@ -76,17 +79,32 @@ export default function ProfilePage() {
   });
 
   useEffect(() => {
-    if (profile) {
+    if (profile && !isFormDirty) {
       setForm(profile);
     }
-  }, [profile]);
+  }, [profile, isFormDirty]);
+
+  useEffect(() => () => clearTimeout(successTimer.current), []);
+
+  const showSuccess = (message: string) => {
+    setSuccess(message);
+    clearTimeout(successTimer.current);
+    successTimer.current = setTimeout(() => setSuccess(""), SUCCESS_MESSAGE_MS);
+  };
+
+  const updateForm = (update: (prev: Profile) => Profile) => {
+    setIsFormDirty(true);
+    setForm(update);
+  };
 
   const mutation = useMutation({
     mutationFn: updateMyProfile,
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      // Seed the cache with the saved profile first so the form never flashes stale server data.
+      queryClient.setQueryData(["my-profile"], saved);
+      setIsFormDirty(false);
       queryClient.invalidateQueries({ queryKey: ["my-profile"] });
-      setSuccess("Profile saved successfully");
-      setTimeout(() => setSuccess(""), SUCCESS_MESSAGE_MS);
+      showSuccess("Profile saved successfully");
     },
   });
 
@@ -97,8 +115,7 @@ export default function ProfilePage() {
       setIsPreviewOpen(false);
       setEditData(null);
       setImportUrl("");
-      setSuccess("Profile imported successfully");
-      setTimeout(() => setSuccess(""), SUCCESS_MESSAGE_MS);
+      showSuccess("Profile imported successfully");
     },
     onError: (err: Error) => {
       setSaveError(`Could not save: ${err.message}`);
@@ -108,6 +125,7 @@ export default function ProfilePage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSuccess("");
+    mutation.reset();
     mutation.mutate({
       target_roles: form.target_roles,
       tech_stack: form.tech_stack,
@@ -322,11 +340,11 @@ export default function ProfilePage() {
   }
 
   const addTag = (field: keyof Pick<Profile, "target_roles" | "tech_stack" | "locations" | "languages">) => (tag: string) => {
-    setForm((prev) => ({ ...prev, [field]: [...prev[field], tag] }));
+    updateForm((prev) => ({ ...prev, [field]: [...prev[field], tag] }));
   };
 
   const removeTag = (field: keyof Pick<Profile, "target_roles" | "tech_stack" | "locations" | "languages">) => (index: number) => {
-    setForm((prev) => ({ ...prev, [field]: prev[field].filter((_, i) => i !== index) }));
+    updateForm((prev) => ({ ...prev, [field]: prev[field].filter((_, i) => i !== index) }));
   };
 
   return (
@@ -362,7 +380,7 @@ export default function ProfilePage() {
             <Select
               label="Experience Level"
               value={form.experience_level}
-              onChange={(e) => setForm((prev) => ({ ...prev, experience_level: e.target.value }))}
+              onChange={(e) => updateForm((prev) => ({ ...prev, experience_level: e.target.value }))}
               options={EXPERIENCE_LEVELS}
             />
           </div>
@@ -376,7 +394,7 @@ export default function ProfilePage() {
               type="number"
               min={0}
               value={form.min_salary ?? ""}
-              onChange={(e) => setForm((prev) => ({ ...prev, min_salary: e.target.value ? Number(e.target.value) : null }))}
+              onChange={(e) => updateForm((prev) => ({ ...prev, min_salary: e.target.value ? Number(e.target.value) : null }))}
               placeholder="50000"
             />
             <Input
@@ -384,7 +402,7 @@ export default function ProfilePage() {
               type="number"
               min={0}
               value={form.max_salary ?? ""}
-              onChange={(e) => setForm((prev) => ({ ...prev, max_salary: e.target.value ? Number(e.target.value) : null }))}
+              onChange={(e) => updateForm((prev) => ({ ...prev, max_salary: e.target.value ? Number(e.target.value) : null }))}
               placeholder="120000"
             />
           </div>
@@ -404,7 +422,7 @@ export default function ProfilePage() {
               <input
                 type="checkbox"
                 checked={form.remote_only}
-                onChange={(e) => setForm((prev) => ({ ...prev, remote_only: e.target.checked }))}
+                onChange={(e) => updateForm((prev) => ({ ...prev, remote_only: e.target.checked }))}
                 className="w-4 h-4 rounded border-slate-500 bg-slate-800 text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-400"
               />
               <span className="text-sm text-slate-300">Remote only</span>
@@ -427,7 +445,7 @@ export default function ProfilePage() {
               <input
                 type="checkbox"
                 checked={form.is_active}
-                onChange={(e) => setForm((prev) => ({ ...prev, is_active: e.target.checked }))}
+                onChange={(e) => updateForm((prev) => ({ ...prev, is_active: e.target.checked }))}
                 className="w-4 h-4 rounded border-slate-500 bg-slate-800 text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-400"
               />
               <span className="text-sm text-slate-300">
@@ -568,7 +586,12 @@ export default function ProfilePage() {
           </div>
         </Card>
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-4">
+          {mutation.isError && (
+            <p role="alert" className="text-sm text-red-400">
+              Could not save the profile: {mutation.error.message}
+            </p>
+          )}
           <Button type="submit" variant="primary" isLoading={mutation.isPending}>
             Save Profile
           </Button>

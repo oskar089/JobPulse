@@ -12,10 +12,6 @@ export function createPortal(data: PortalCreate): Promise<Portal> {
   });
 }
 
-export function getPortal(id: string): Promise<Portal> {
-  return api<Portal>(`/portals/${encodeURIComponent(id)}`);
-}
-
 export function updatePortal(id: string, data: PortalCreate): Promise<Portal> {
   return api<Portal>(`/portals/${encodeURIComponent(id)}`, {
     method: "PUT",
