@@ -74,6 +74,20 @@ docker compose --profile beat up -d
 open http://localhost:5173
 ```
 
+### Upgrading from an older Docker setup
+
+Containers now run as the non-root user `app` (uid 10001). A `search_jobs_uploads`
+volume created by an older version is owned by `root`, so CV uploads fail with
+`500` and `Permission denied: '/app/uploads/cv/...'` in the backend logs. Fix the
+volume ownership once (no data is removed; on Git Bash on Windows prefix the command
+with `MSYS_NO_PATHCONV=1`):
+
+```bash
+docker compose run --rm --no-deps -u root --entrypoint chown backend 10001:10001 /app/uploads /app/uploads/cv
+```
+
+Fresh installs are unaffected.
+
 ### Without Docker
 
 ```bash
