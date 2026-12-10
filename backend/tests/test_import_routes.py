@@ -142,6 +142,29 @@ class TestImportLinkedIn:
         assert resp.status_code == 502
         assert resp.json()["detail"] == "LinkedIn scrape failed. Check the URL and try again."
 
+    async def test_import_linkedin_login_wall_is_not_a_session_401(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """LinkedIn rejecting the scraper must not look like an expired user session."""
+        message = "LinkedIn requires login to view this profile."
+        with (
+            patch.object(app_settings, "linkedin_api_key", ""),
+            patch(
+                "app.scrapers.profile_scraper.LinkedInProfileScraper.parse_profile",
+                new=AsyncMock(side_effect=ValueError(message)),
+            ),
+        ):
+            resp = await async_client.post(
+                "/api/profiles/import/linkedin",
+                json={"url": "https://linkedin.com/in/testuser"},
+                headers=auth_headers,
+            )
+
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == message
+
     async def test_import_linkedin_invalid_url_returns_422(
         self,
         async_client: AsyncClient,

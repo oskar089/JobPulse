@@ -151,7 +151,8 @@ async def import_linkedin(
         except ValueError as e:
             msg = str(e)
             if "login" in msg.lower():
-                raise HTTPException(status_code=401, detail=msg)
+                # Upstream rejected the scraper; a 401 would be read as an expired user session.
+                raise HTTPException(status_code=502, detail=msg)
             logger.error("LinkedIn scrape failed for URL %s: %s", body.url, e)
             raise HTTPException(
                 status_code=502, detail="LinkedIn scrape failed. Check the URL and try again."
