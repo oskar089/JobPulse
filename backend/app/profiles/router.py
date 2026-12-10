@@ -26,6 +26,8 @@ from app.profiles.schemas import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_EXPERIENCE_LEVEL = "mid"
+
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 _MAX_CV_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -199,17 +201,17 @@ async def preview_save(
 ):
     """Merge imported preview data into the user's profile and save.
 
-    Uses the fill-empty merge strategy: existing populated fields are never
-    overwritten; new list items are appended.
+    Creates the profile when the user has none yet. Uses the fill-empty merge
+    strategy: existing populated fields are never overwritten; new list items are
+    appended.
     """
     result = await session.execute(select(Profile).where(Profile.user_id == user_id))
     profile = result.scalar_one_or_none()
 
     if profile is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Profile not found. Create one via PUT first.",
-        )
+        # First import for this user: start from the same default the profile form uses.
+        profile = Profile(user_id=user_id, experience_level=DEFAULT_EXPERIENCE_LEVEL)
+        session.add(profile)
 
     existing = {
         "headline": profile.headline,

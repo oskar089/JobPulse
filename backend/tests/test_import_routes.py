@@ -346,6 +346,28 @@ class TestImportPreviewSave:
         assert len(body["education"]) == 1
         assert body["linkedin_url"] == "https://linkedin.com/in/testuser"
 
+    async def test_preview_save_creates_profile_when_missing(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """A user without a profile can import straight away; one is created."""
+        imported = ImportedProfile(headline="Engineer at Acme", summary="Backend developer")
+        resp = await async_client.post(
+            "/api/profiles/import/preview-save",
+            json={"preview_data": imported.model_dump()},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["headline"] == "Engineer at Acme"
+        assert body["experience_level"] == "mid"
+
+        follow_up = await async_client.get("/api/profiles", headers=auth_headers)
+        assert follow_up.status_code == 200
+        assert follow_up.json()["headline"] == "Engineer at Acme"
+
     async def test_preview_save_no_overwrite_existing(
         self,
         async_client: AsyncClient,
