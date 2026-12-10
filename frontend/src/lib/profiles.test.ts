@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { downloadCv, uploadCv } from "./profiles";
+import { downloadCv, updateMyProfile, uploadCv } from "./profiles";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -55,5 +55,22 @@ describe("CV endpoints", () => {
       status: 413,
       message: "File too large",
     });
+  });
+});
+
+describe("profile save", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("saves the profile with PUT, the method the API exposes", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse(200, { id: "p1" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await updateMyProfile({ experience_level: "mid" });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe("/api/profiles");
+    expect(init.method).toBe("PUT");
   });
 });
