@@ -303,6 +303,41 @@ class TestOrchestrator:
             assert run.error_step == "scrape"
             assert run.completed_at is not None
 
+    @pytest.mark.parametrize("enabled", [False, True], ids=["off", "on"])
+    async def test_matches_are_submitted_only_when_auto_apply_is_enabled(
+        self, session_factory, pipeline, enabled: bool
+    ) -> None:
+        from app.tasks.orchestrator import _run_pipeline
+
+        applicator = AsyncMock()
+        applicator.apply.return_value = {"status": "submitted"}
+        _fake_scraper([_scraped_job()])
+        try:
+            with (
+                patch("app.config.settings.auto_apply_enabled", enabled),
+                patch("app.config.settings.match_threshold", 50),
+                patch("app.applicator.engine.AutoApplicator") as applicator_cls,
+                patch(
+                    "app.cover_letter.generator.CoverLetterGenerator.generate",
+                    new=AsyncMock(return_value="letter"),
+                ),
+            ):
+                applicator_cls.return_value.__aenter__.return_value = applicator
+                result = await _run_pipeline(pipeline.id)
+        finally:
+            patch.stopall()
+
+        assert result == {"status": "completed"}
+        assert await _status(session_factory, pipeline.id) == "completed"
+        assert applicator.apply.await_count == int(enabled)
+        async with session_factory() as session:
+            stored = await session.execute(
+                select(Application).where(Application.user_id == pipeline.user_id)
+            )
+            application = stored.scalar_one()
+        assert application.status == ("submitted" if enabled else "pending")
+        assert (application.submitted_at is not None) is enabled
+
     async def test_apply_step_does_not_resurrect_cancelled_run(
         self, session_factory, pipeline
     ) -> None:

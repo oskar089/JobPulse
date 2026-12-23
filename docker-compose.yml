@@ -192,11 +192,11 @@ services:
       LLM_API_URL: "${LLM_API_URL:-https://api.openai.com/v1/chat/completions}"
 
       MATCH_THRESHOLD: "${MATCH_THRESHOLD:-75}"
+      # Off by default: submitting applications is irreversible
+      AUTO_APPLY_ENABLED: "${AUTO_APPLY_ENABLED:-false}"
 
       LINKEDIN_API_KEY: "${LINKEDIN_API_KEY:-}"
       LINKEDIN_API_URL: "${LINKEDIN_API_URL:-https://api.scrapin.io}"
-      LINKEDIN_EMAIL: "${LINKEDIN_EMAIL:-}"
-      LINKEDIN_PASSWORD: "${LINKEDIN_PASSWORD:-}"
 
       UPLOAD_DIR: "/app/uploads/cv"
 

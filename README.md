@@ -13,7 +13,7 @@ JobPulse is a full-stack job search automation platform that **scrapes, matches,
 | 🕷️ **Scrape** | Crawls job portals (LinkedIn, Infojobs, custom) | Playwright + stealth anti-detection |
 | 🧠 **Match** | Scores jobs against your CV & preferences | LLM-powered semantic matching |
 | ✍️ **Generate** | Writes tailored cover letters | OpenAI / any LLM API |
-| 🤖 **Apply** | Auto-submits applications on your behalf | Playwright form-filling |
+| 🤖 **Apply** | Leaves matches pending for your review; auto-submits only if you opt in | Playwright form-filling |
 | 🔔 **Notify** | Sends real-time status updates | In-app + email (SMTP) |
 | 📊 **Track** | Manages the entire pipeline | Celery + Redis orchestration |
 
@@ -62,6 +62,8 @@ cp .env.example .env
 # Set POSTGRES_USER, POSTGRES_PASSWORD, REDIS_PASSWORD, and a unique JWT_SECRET (32+ chars).
 # Compose derives DATABASE_URL, REDIS_URL and RATE_LIMIT_STORAGE_URI from these values;
 # LLM_API_KEY is optional for startup but required for AI features.
+# AUTO_APPLY_ENABLED defaults to false: matched jobs stay "pending" until you apply yourself.
+# Set it to true to let the worker write a cover letter and submit applications for you.
 # Ports bind to 127.0.0.1 only; use a TLS-terminating reverse proxy for public access.
 
 # 3. Launch everything

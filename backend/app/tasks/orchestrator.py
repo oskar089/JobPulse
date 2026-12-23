@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.celery_app import celery_app
+from app.config import settings
 from app.database import async_session_factory
 from app.models import Application, PipelineRun
 from app.tasks import run_async
@@ -81,6 +82,14 @@ async def _run_pipeline(pipeline_run_id: str) -> dict:
         if apps_created == 0:
             logger.info(
                 "Pipeline %s — no matching applications, marking completed", pipeline_run_id
+            )
+            return await _set_pipeline_completed(pipeline_run_id)
+
+        if not settings.auto_apply_enabled:
+            logger.info(
+                "Pipeline %s — auto-apply is off, leaving %d applications pending for review",
+                pipeline_run_id,
+                apps_created,
             )
             return await _set_pipeline_completed(pipeline_run_id)
 

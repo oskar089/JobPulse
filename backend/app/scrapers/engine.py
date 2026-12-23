@@ -6,7 +6,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.scrapers.stealth import apply_stealth, calculate_backoff
-from app.security.browser_guard import RequestGuard, install_request_guard
+from app.security.browser_guard import install_request_guard
 from app.security.url_guard import assert_public_url
 
 logger = logging.getLogger(__name__)
@@ -48,11 +48,6 @@ class ScrapedJob:
     language: str = "en"
 
 
-def _is_linkedin_url(url: str) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
-    return host == "linkedin.com" or host.endswith(".linkedin.com")
-
-
 def _is_tracking_param(name: str) -> bool:
     lowered = name.lower()
     return lowered in _TRACKING_PARAMS or lowered.startswith(_TRACKING_PREFIXES)
@@ -92,13 +87,9 @@ class ScraperEngine:
         self,
         headless: bool = True,
         timeout: int = 30000,
-        linkedin_email: str | None = None,
-        linkedin_password: str | None = None,
     ) -> None:
         self.headless = headless
         self.timeout = timeout
-        self._linkedin_email = linkedin_email
-        self._linkedin_password = linkedin_password
         self._browser: Any | None = None
         self._playwright: Any | None = None
 
@@ -168,39 +159,6 @@ class ScraperEngine:
         """
         return await self.scrape(url, selectors, max_results=10)
 
-    async def _login_linkedin(self, guard: RequestGuard) -> None:
-        """Log into LinkedIn before scraping, if credentials are configured.
-
-        LinkedIn's login page uses dynamic Sdui-generated field IDs,
-        so we locate by input[type=email] and input[type=password].
-        """
-        if not self._linkedin_email or not self._linkedin_password:
-            return
-        page = await guard.new_page()
-        try:
-            logger.info("Logging into LinkedIn...")
-            await page.goto("https://www.linkedin.com/login", timeout=self.timeout)
-            await page.wait_for_timeout(5000)
-
-            email_input = page.locator("input[type=email]").first
-            password_input = page.locator("input[type=password]").first
-            await email_input.wait_for(state="attached", timeout=15000)
-            await password_input.wait_for(state="attached", timeout=5000)
-
-            # LinkedIn uses Sdui with hidden fields — force=True bypasses visibility check
-            await email_input.fill(self._linkedin_email, force=True)
-            await password_input.fill(self._linkedin_password, force=True)
-            await password_input.press("Enter")
-            await page.wait_for_timeout(5000)
-
-            current = page.url
-            if "/login" in current and "linkedin.com" in current:
-                logger.warning("LinkedIn login failed — still on login page")
-            else:
-                logger.info("LinkedIn login successful")
-        finally:
-            await page.close()
-
     async def _scrape_page(
         self,
         url: str,
@@ -236,10 +194,6 @@ class ScraperEngine:
                 except Exception as exc:
                     logger.warning("Stealth injection failed: %s", exc)
                     # Continue without stealth — don't break the scrape
-
-            # LinkedIn login (if configured)
-            if _is_linkedin_url(url):
-                await self._login_linkedin(guard)
 
             page = None
             try:

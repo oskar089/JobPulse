@@ -161,6 +161,37 @@ class TestScraperEngineStealth:
             mock_page.goto.assert_awaited_once()
 
 
+class TestLinkedInScrape:
+    """Job scraping reads public listings and never signs in."""
+
+    @patch("app.scrapers.engine.apply_stealth", new_callable=AsyncMock)
+    @patch("app.scrapers.engine.ScraperEngine._get_browser")
+    async def test_linkedin_scrape_only_visits_the_listing(self, mock_get_browser, _stealth):
+        from app.scrapers.engine import PortalSelectors, ScraperEngine
+
+        page = AsyncMock()
+        context = AsyncMock()
+        context.new_page.return_value = page
+        browser = AsyncMock()
+        browser.new_context.return_value = context
+        mock_get_browser.return_value = browser
+        url = "https://www.linkedin.com/jobs/search?location=Argentina"
+
+        await ScraperEngine()._scrape_page(
+            url=url,
+            selectors=PortalSelectors(job_card=".card", title="h3", company="h4"),
+            max_results=5,
+        )
+
+        assert [call.args[0] for call in page.goto.await_args_list] == [url]
+
+    def test_engine_does_not_accept_linkedin_credentials(self):
+        from app.scrapers.engine import ScraperEngine
+
+        with pytest.raises(TypeError):
+            ScraperEngine(linkedin_email="user@example.com", linkedin_password="x")
+
+
 class TestFallbackBehavior:
     """After all stealth retries fail, retry once without stealth."""
 

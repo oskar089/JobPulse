@@ -6,7 +6,6 @@ import re
 from sqlalchemy import select
 
 from app.celery_app import celery_app
-from app.config import settings
 from app.database import async_session_factory
 from app.models import PipelineRun, Portal, StoredJob
 from app.scrapers.engine import PortalSelectors, ScraperEngine
@@ -81,12 +80,7 @@ async def _scrape_portal(
 
     # --- Run the scraper (I/O-bound, no session held) ---
     try:
-        async with ScraperEngine(
-            headless=True,
-            timeout=30000,
-            linkedin_email=settings.linkedin_email or None,
-            linkedin_password=settings.linkedin_password or None,
-        ) as engine:
+        async with ScraperEngine(headless=True, timeout=30000) as engine:
             scraped = await engine.scrape(listing_url, selectors, max_results=50)
     except Exception as exc:
         logger.error("Scrape failed for portal %s: %s", portal_id, exc)

@@ -52,6 +52,9 @@ class Settings(BaseSettings):
     # Matching
     match_threshold: int = 75
 
+    # Submitting an application is irreversible, so it is opt-in
+    auto_apply_enabled: bool = False
+
     # LinkedIn Import (free Playwright scraper)
     linkedin_api_key: str = ""
     linkedin_api_url: str = "https://api.scrapin.io"
