@@ -49,6 +49,7 @@ BUILTIN_PORTALS = [
             "salary": None,
             "posted_date": None,
             "apply_button": None,
+            "detail_description": "div[div-link='oferta']",
         },
         "is_enabled": False,
     },
@@ -83,6 +84,7 @@ BUILTIN_PORTALS = [
             "salary": None,
             "posted_date": "time",
             "apply_button": None,
+            "detail_description": "div.show-more-less-html__markup",
         },
     },
 ]

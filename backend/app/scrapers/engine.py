@@ -17,6 +17,17 @@ logger = logging.getLogger(__name__)
 _TRACKING_PARAMS = frozenset({"ebp", "lc", "pagenum", "position", "refid", "trackingid", "trk"})
 _TRACKING_PREFIXES = ("utm_",)
 
+_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/125.0.0.0 Safari/537.36"
+)
+
+_POSTING_TIMEOUT_MS = 15000
+_POSTING_PAUSE_SECONDS = 3
+_HTTP_ERROR = 400
+_HTTP_TOO_MANY_REQUESTS = 429
+
 
 @dataclass
 class PortalSelectors:
@@ -176,13 +187,7 @@ class ScraperEngine:
                          before navigation. Set False for fallback mode.
         """
         browser = await self._get_browser()
-        context = await browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/125.0.0.0 Safari/537.36"
-            ),
-        )
+        context = await browser.new_context(user_agent=_USER_AGENT)
 
         try:
             guard = await install_request_guard(context)
@@ -222,6 +227,47 @@ class ScraperEngine:
                     await page.close()
         finally:
             await context.close()
+
+    async def fetch_descriptions(self, urls: list[str], selector: str) -> dict[str, str]:
+        """Read the description of each posting page, one at a time.
+
+        Postings that cannot be read are left out of the result. Stops at the
+        first rate-limit response instead of insisting.
+        """
+        browser = await self._get_browser()
+        context = await browser.new_context(user_agent=_USER_AGENT)
+        descriptions: dict[str, str] = {}
+        try:
+            guard = await install_request_guard(context)
+            page = await guard.new_page()
+            for index, url in enumerate(urls):
+                if index:
+                    await asyncio.sleep(_POSTING_PAUSE_SECONDS)
+                try:
+                    response = await page.goto(
+                        url, timeout=_POSTING_TIMEOUT_MS, wait_until="domcontentloaded"
+                    )
+                    status = response.status if response else 0
+                    if status == _HTTP_TOO_MANY_REQUESTS:
+                        logger.warning(
+                            "Rate limited after %d of %d postings; the rest wait for the next run",
+                            index,
+                            len(urls),
+                        )
+                        break
+                    if status >= _HTTP_ERROR:
+                        logger.warning("Posting %s returned HTTP %d", url, status)
+                        continue
+                    element = await page.wait_for_selector(selector, timeout=_POSTING_TIMEOUT_MS)
+                    text = (await element.inner_text()).strip()
+                except Exception as exc:
+                    logger.warning("Could not read the posting %s: %s", url, exc)
+                    continue
+                if text:
+                    descriptions[url] = text
+        finally:
+            await context.close()
+        return descriptions
 
     async def _extract_job(
         self,

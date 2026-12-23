@@ -56,8 +56,13 @@ keywords are reported, never added.
 
 `app/scrapers/contract.py` documents and validates the selector set of a built-in
 portal (required: `job_card`, `title`, `company`, `url`; optional: `description`,
-`location`, `salary`, `posted_date`, `apply_button`). `tests/test_portal_contract.py`
-checks every built-in portal automatically, so a new portal only has to satisfy the contract.
+`location`, `salary`, `posted_date`, `apply_button`, `detail_description`).
+`tests/test_portal_contract.py` checks every built-in portal automatically, so a new portal
+only has to satisfy the contract.
+
+`detail_description` is for portals whose listing cards have no description (LinkedIn,
+Computrabajo). Each run opens up to 10 listed jobs still missing one, with a pause between
+them, and stops at the first HTTP 429; later runs continue with the rest.
 
 ## 7. Insights
 

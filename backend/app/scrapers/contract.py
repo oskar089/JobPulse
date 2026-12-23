@@ -12,6 +12,8 @@ Required keys (non-empty string):
 
 Optional keys (string or ``None``; ``None`` or ``""`` means "not available"):
     ``description``, ``location``, ``salary``, ``posted_date``, ``apply_button``
+    ``detail_description``  description on the posting page itself, for portals whose
+                            cards have none; read by ``app.tasks.scrape``
 
 Any other key is a violation. Every non-empty selector must be a plausible CSS
 selector: not blank, with balanced ``[]``/``()`` and closed quotes. Brackets
@@ -28,6 +30,7 @@ OPTIONAL_KEYS: tuple[str, ...] = (
     "salary",
     "posted_date",
     "apply_button",
+    "detail_description",
 )
 _CLOSING = {"]": "[", ")": "("}
 _QUOTES = ("'", '"')

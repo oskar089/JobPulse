@@ -192,6 +192,51 @@ class TestLinkedInScrape:
             ScraperEngine(linkedin_email="user@example.com", linkedin_password="x")
 
 
+class TestFetchDescriptions:
+    """Reading posting pages stays polite and survives broken postings."""
+
+    URLS = ["https://example.com/1", "https://example.com/2", "https://example.com/3"]
+
+    async def _fetch(self, responses: list):
+        """Serve one status code or exception per URL; return (descriptions, visited)."""
+        from app.scrapers.engine import ScraperEngine
+
+        page = AsyncMock()
+        page.goto.side_effect = [
+            r if isinstance(r, Exception) else MagicMock(status=r) for r in responses
+        ]
+        page.wait_for_selector.return_value.inner_text.return_value = "  Python role  "
+        guard = AsyncMock()
+        guard.new_page.return_value = page
+        engine = ScraperEngine()
+        with (
+            patch.object(engine, "_get_browser", return_value=AsyncMock()),
+            patch("app.scrapers.engine.install_request_guard", return_value=guard),
+            patch("app.scrapers.engine.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        ):
+            result = await engine.fetch_descriptions(self.URLS[: len(responses)], ".description")
+        self.sleeps = sleep.await_count
+        return result, [call.args[0] for call in page.goto.await_args_list]
+
+    async def test_returns_the_text_of_each_posting_and_pauses_between_them(self):
+        result, _ = await self._fetch([200, 200, 200])
+
+        assert result == dict.fromkeys(self.URLS, "Python role")
+        assert self.sleeps == 2
+
+    async def test_stops_at_the_first_rate_limit_response(self):
+        result, visited = await self._fetch([200, 429, 200])
+
+        assert result == {self.URLS[0]: "Python role"}
+        assert visited == self.URLS[:2]
+
+    @pytest.mark.parametrize("failure", [404, TimeoutError("slow")], ids=["http_error", "timeout"])
+    async def test_a_broken_posting_does_not_stop_the_rest(self, failure):
+        result, _ = await self._fetch([failure, 200])
+
+        assert result == {self.URLS[1]: "Python role"}
+
+
 class TestFallbackBehavior:
     """After all stealth retries fail, retry once without stealth."""
 

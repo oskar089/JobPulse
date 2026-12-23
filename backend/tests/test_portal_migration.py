@@ -1,4 +1,4 @@
-"""Migration 008 repairs the stored LinkedIn and Computrabajo built-in portals."""
+"""Migrations 008 and 009 repair the stored LinkedIn and Computrabajo built-in portals."""
 
 from __future__ import annotations
 
@@ -15,9 +15,7 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-MIGRATION_FILE = (
-    BACKEND_DIR / "alembic" / "versions" / "20261223_120000_fix_builtin_portal_listings.py"
-)
+VERSIONS_DIR = BACKEND_DIR / "alembic" / "versions"
 SEED_FILE = BACKEND_DIR / "seed_portals.py"
 OLD_LINKEDIN_URL = "https://www.linkedin.com/jobs/"
 OLD_COMPUTRABAJO_URL = "https://www.computrabajo.com.ar/empleos"
@@ -38,12 +36,21 @@ portal = sa.Table(
 )
 
 
-@pytest.fixture
-def migration() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("migration_008", MIGRATION_FILE)
+def _load(filename: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(filename, VERSIONS_DIR / f"{filename}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture
+def migration() -> ModuleType:
+    return _load("20261223_120000_fix_builtin_portal_listings")
+
+
+@pytest.fixture
+def detail_migration() -> ModuleType:
+    return _load("20261223_130000_add_detail_description_selectors")
 
 
 @pytest.fixture
@@ -85,11 +92,14 @@ def _seeded() -> dict[str, dict]:
     pytest.fail("BUILTIN_PORTALS not found")
 
 
-def test_upgrade_matches_the_seed_and_keeps_enabled_flag(connection, migration) -> None:
+def test_upgrades_match_the_seed_and_keep_enabled_flag(
+    connection, migration, detail_migration
+) -> None:
     _insert(connection, "li", "LinkedIn", OLD_LINKEDIN_URL, is_enabled=True)
     _insert(connection, "ct", "Computrabajo", OLD_COMPUTRABAJO_URL)
 
     _run(connection, migration.upgrade)
+    _run(connection, detail_migration.upgrade)
 
     rows, seeded = _rows(connection), _seeded()
     for portal_id, name in (("li", "LinkedIn"), ("ct", "Computrabajo")):
@@ -122,3 +132,23 @@ def test_downgrade_restores_the_previous_listing(connection, migration) -> None:
     assert rows["ct"]["job_listing_url"] == OLD_COMPUTRABAJO_URL
     assert "data-occludable-job-id" in json.dumps(rows["li"]["selectors"])
     assert "data-id-oferta" in json.dumps(rows["ct"]["selectors"])
+
+
+def test_detail_selector_is_reversible_and_skips_other_portals(
+    connection, migration, detail_migration
+) -> None:
+    _insert(connection, "li", "LinkedIn", OLD_LINKEDIN_URL)
+    _run(connection, migration.upgrade)
+    _insert(connection, "edited", "LinkedIn", CUSTOM_URL)
+    _insert(connection, "infojobs", "Infojobs", "https://www.infojobs.net/ofertas-trabajo")
+    before = _rows(connection)
+
+    _run(connection, detail_migration.upgrade)
+    after = _rows(connection)
+    assert after["li"]["selectors"]["detail_description"]
+    assert {k: v for k, v in after.items() if k != "li"} == {
+        k: v for k, v in before.items() if k != "li"
+    }
+
+    _run(connection, detail_migration.downgrade)
+    assert _rows(connection) == before

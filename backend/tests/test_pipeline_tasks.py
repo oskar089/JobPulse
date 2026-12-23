@@ -140,6 +140,111 @@ class TestScrapeTask:
         assert await _status(session_factory, pipeline.id) == "scraping"
 
 
+class TestPostingDescriptions:
+    """Listings without descriptions are completed from each posting page."""
+
+    async def _enable(self, session_factory, pipeline) -> None:
+        async with session_factory() as session:
+            portal = await session.get(Portal, pipeline.portal_id)
+            portal.selectors = {**SELECTORS, "description": None, "detail_description": ".full"}
+            await session.commit()
+
+    async def _scrape(self, pipeline, jobs: list[ScrapedJob], fetched) -> tuple[dict, AsyncMock]:
+        from app.tasks.scrape import _scrape_portal
+
+        for job in jobs:
+            job.description = ""
+        engine = _fake_scraper(jobs).return_value.__aenter__.return_value
+        engine.fetch_descriptions = AsyncMock(side_effect=fetched)
+        try:
+            result = await _scrape_portal(pipeline.portal_id, pipeline.user_id, pipeline.id)
+        finally:
+            patch.stopall()
+        return result, engine.fetch_descriptions
+
+    async def _descriptions(self, session_factory, pipeline) -> list[str]:
+        async with session_factory() as session:
+            result = await session.execute(
+                select(StoredJob.description).where(StoredJob.portal_id == pipeline.portal_id)
+            )
+            return list(result.scalars().all())
+
+    async def test_description_is_stored_and_not_fetched_again(
+        self, session_factory, pipeline
+    ) -> None:
+        await self._enable(session_factory, pipeline)
+
+        def fetch(urls, _selector):
+            return dict.fromkeys(urls, "Uses Python\x00")
+
+        _, first = await self._scrape(pipeline, [_scraped_job()], fetch)
+        _, second = await self._scrape(pipeline, [_scraped_job()], fetch)
+
+        first.assert_awaited_once_with(["https://example.com/jobs/1"], ".full")
+        second.assert_not_awaited()
+        assert await self._descriptions(session_factory, pipeline) == ["Uses Python"]
+
+    async def test_job_stored_without_description_is_completed_later(
+        self, session_factory, pipeline
+    ) -> None:
+        await self._enable(session_factory, pipeline)
+        await self._scrape(pipeline, [_scraped_job()], lambda *_: {})
+        assert await self._descriptions(session_factory, pipeline) == [""]
+
+        await self._scrape(
+            pipeline, [_scraped_job()], lambda urls, _: dict.fromkeys(urls, "Uses Python")
+        )
+
+        assert await self._descriptions(session_factory, pipeline) == ["Uses Python"]
+
+    async def test_each_run_reads_a_limited_number_of_postings(
+        self, session_factory, pipeline
+    ) -> None:
+        from app.tasks.scrape import MAX_DESCRIPTIONS_PER_RUN
+
+        await self._enable(session_factory, pipeline)
+        jobs = [
+            _scraped_job(f"https://example.com/jobs/{n}")
+            for n in range(MAX_DESCRIPTIONS_PER_RUN + 5)
+        ]
+
+        _, fetch = await self._scrape(pipeline, jobs, lambda *_: {})
+
+        assert len(fetch.await_args.args[0]) == MAX_DESCRIPTIONS_PER_RUN
+
+    async def test_unread_posting_keeps_what_a_concurrent_run_stored(
+        self, session_factory, pipeline
+    ) -> None:
+        await self._enable(session_factory, pipeline)
+
+        async def other_run_wins(*_args) -> dict[str, str]:
+            async with session_factory() as session:
+                result = await session.execute(
+                    select(StoredJob).where(StoredJob.portal_id == pipeline.portal_id)
+                )
+                result.scalar_one().description = "From the other run"
+                await session.commit()
+            return {}
+
+        await self._scrape(pipeline, [_scraped_job()], other_run_wins)
+
+        assert await self._descriptions(session_factory, pipeline) == ["From the other run"]
+
+    async def test_a_failed_read_does_not_fail_the_scrape(self, session_factory, pipeline) -> None:
+        await self._enable(session_factory, pipeline)
+
+        result, _ = await self._scrape(pipeline, [_scraped_job()], RuntimeError("browser died"))
+
+        assert result == {"status": "completed", "jobs_found": 1, "jobs_stored": 1}
+
+    async def test_portal_without_detail_selector_reads_no_postings(
+        self, session_factory, pipeline
+    ) -> None:
+        _, fetch = await self._scrape(pipeline, [_scraped_job()], lambda *_: {})
+
+        fetch.assert_not_awaited()
+
+
 class TestMatchTask:
     async def test_rematching_does_not_duplicate_applications(
         self, session_factory, pipeline
