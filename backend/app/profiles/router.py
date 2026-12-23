@@ -2,13 +2,14 @@ import logging
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.router import get_current_user_id
 from app.config import settings
 from app.database import get_session
+from app.middleware.rate_limit import limiter
 from app.models import CurriculumVitae, Profile
 from app.profiles.cv_parser import CVParser
 from app.profiles.file_storage import FileStorageService, validate_file
@@ -25,9 +26,25 @@ from app.profiles.schemas import (
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_EXPERIENCE_LEVEL = "mid"
+
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 _MAX_CV_SIZE = 10 * 1024 * 1024  # 10 MB
+
+# Browser-driven imports and LLM parsing are expensive, so throttle them per client.
+SCRAPE_RATE_LIMIT = "5/minute"
+CV_UPLOAD_RATE_LIMIT = "10/minute"
+
+
+LINKEDIN_DOMAINS = ("linkedin.com",)
+INFOJOBS_DOMAINS = ("infojobs.com", "infojobs.com.ar")
+
+
+def _host_matches(url: str, domains: tuple[str, ...]) -> bool:
+    """Return True when the URL host is one of ``domains`` or a subdomain of it."""
+    hostname = (urlparse(url).hostname or "").lower()
+    return any(hostname == d or hostname.endswith(f".{d}") for d in domains)
 
 
 @router.get("", response_model=ProfileResponse)
@@ -59,6 +76,11 @@ async def upsert_profile(
     profile = result.scalar_one_or_none()
 
     update_data = body.model_dump(exclude_unset=True)
+    if update_data.get("experience_level", "") is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="experience_level cannot be null",
+        )
 
     if profile is None:
         # Create new profile — require at least experience_level
@@ -84,7 +106,9 @@ async def upsert_profile(
 
 
 @router.post("/import/linkedin", response_model=ImportedProfile)
+@limiter.limit(SCRAPE_RATE_LIMIT)
 async def import_linkedin(
+    request: Request,
     body: ImportUrlRequest,
     user_id: str = Depends(get_current_user_id),  # noqa: ARG001
 ):
@@ -112,8 +136,7 @@ async def import_linkedin(
         # Free Playwright path
         from app.scrapers.profile_scraper import LinkedInProfileScraper
 
-        parsed = urlparse(str(body.url))
-        if parsed.netloc not in ("linkedin.com", "www.linkedin.com"):
+        if not _host_matches(str(body.url), LINKEDIN_DOMAINS):
             raise HTTPException(
                 status_code=422,
                 detail=f"Invalid LinkedIn URL: '{body.url}'. URL must be a valid linkedin.com URL.",
@@ -128,16 +151,23 @@ async def import_linkedin(
         except ValueError as e:
             msg = str(e)
             if "login" in msg.lower():
-                raise HTTPException(status_code=401, detail=msg)
+                # Upstream rejected the scraper; a 401 would be read as an expired user session.
+                raise HTTPException(status_code=502, detail=msg)
             logger.error("LinkedIn scrape failed for URL %s: %s", body.url, e)
             raise HTTPException(
-                status_code=502,
-                detail="LinkedIn scrape failed. Check the URL and try again.",
+                status_code=502, detail="LinkedIn scrape failed. Check the URL and try again."
             )
+        except Exception as e:
+            logger.exception("LinkedIn scraper crashed for URL %s", body.url)
+            raise HTTPException(
+                status_code=502, detail="LinkedIn scrape failed. Check the URL and try again."
+            ) from e
 
 
 @router.post("/import/infojobs", response_model=ImportedProfile)
+@limiter.limit(SCRAPE_RATE_LIMIT)
 async def import_infojobs(
+    request: Request,
     body: ImportUrlRequest,
     user_id: str = Depends(get_current_user_id),  # noqa: ARG001
 ):
@@ -145,13 +175,7 @@ async def import_infojobs(
 
     Returns parsed fields for the user to review before saving.
     """
-    parsed = urlparse(str(body.url))
-    if parsed.netloc not in (
-        "infojobs.com",
-        "www.infojobs.com",
-        "infojobs.com.ar",
-        "www.infojobs.com.ar",
-    ):
+    if not _host_matches(str(body.url), INFOJOBS_DOMAINS):
         raise HTTPException(
             status_code=422,
             detail=f"Invalid Infojobs URL: '{body.url}'. URL must be a valid infojobs.com URL.",
@@ -178,17 +202,17 @@ async def preview_save(
 ):
     """Merge imported preview data into the user's profile and save.
 
-    Uses the fill-empty merge strategy: existing populated fields are never
-    overwritten; new list items are appended.
+    Creates the profile when the user has none yet. Uses the fill-empty merge
+    strategy: existing populated fields are never overwritten; new list items are
+    appended.
     """
     result = await session.execute(select(Profile).where(Profile.user_id == user_id))
     profile = result.scalar_one_or_none()
 
     if profile is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Profile not found. Create one via PUT first.",
-        )
+        # First import for this user: start from the same default the profile form uses.
+        profile = Profile(user_id=user_id, experience_level=DEFAULT_EXPERIENCE_LEVEL)
+        session.add(profile)
 
     existing = {
         "headline": profile.headline,
@@ -215,7 +239,9 @@ async def preview_save(
 
 
 @router.post("/cv/upload", response_model=CVParseResult)
+@limiter.limit(CV_UPLOAD_RATE_LIMIT)
 async def upload_cv(
+    request: Request,
     file: UploadFile = File(...),
     user_id: str = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_session),
@@ -223,13 +249,13 @@ async def upload_cv(
     """Upload a CV PDF, parse its content, and persist the file.
 
     Validates that the file is a PDF and does not exceed 10 MB.
-    Parses the content via OpenAI and returns extracted fields for preview.
+    Parses the content via the configured LLM and returns fields for preview.
     """
     # --- Validate file (extension, content-type, magic bytes) ---
     await validate_file(file)
 
     # --- Validate file size ---
-    content = await file.read()
+    content = await file.read(_MAX_CV_SIZE + 1)
     if len(content) > _MAX_CV_SIZE:
         raise HTTPException(
             status_code=422,
@@ -242,19 +268,18 @@ async def upload_cv(
     cv_meta = await storage.save(file, user_id)
 
     try:
-        # --- Parse CV via OpenAI ---
+        # --- Parse CV via LLM ---
         file_path = str(Path(settings.upload_dir) / f"{cv_meta.id}.pdf")
         parser = CVParser()
         try:
             parse_result = await parser.parse_cv(file_path)
-        except Exception:
-            # File saved but parsing failed — return metadata without parsed data
-            parse_result = CVParseResult(
-                id=cv_meta.id,
-                file_name=cv_meta.filename,
-                file_size=cv_meta.file_size,
-                parsed_data=ImportedProfile(),
-            )
+        except Exception as exc:
+            logger.exception("CV parsing failed for %s", cv_meta.filename)
+            # The outer handler removes the file when parsing fails.
+            raise HTTPException(
+                status_code=502,
+                detail="CV parsing failed; upload could not be completed. Please try again.",
+            ) from exc
 
         # --- Create DB record ---
         cv_record = CurriculumVitae(
@@ -264,9 +289,7 @@ async def upload_cv(
             file_path=file_path,
             file_size=cv_meta.file_size,
             parsed_data=(
-                parse_result.parsed_data.model_dump()
-                if parse_result.parsed_data
-                else None
+                parse_result.parsed_data.model_dump() if parse_result.parsed_data else None
             ),
         )
         session.add(cv_record)

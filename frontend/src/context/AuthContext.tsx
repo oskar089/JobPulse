@@ -1,5 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { getMe, loginUser, registerUser, logoutUser } from "../lib/auth";
+import { setUnauthorizedHandler } from "../lib/api";
 import type { UserResponse } from "../types";
 
 interface AuthContextType {
@@ -16,6 +18,18 @@ const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
+
+  // Drop the user and every cached query so the next session never sees stale data.
+  const clearSession = useCallback(() => {
+    setUser(null);
+    queryClient.clear();
+  }, [queryClient]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(clearSession);
+    return () => setUnauthorizedHandler(null);
+  }, [clearSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +47,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = async (email: string, password: string) => {
     await loginUser({ email, password });
     // Cookies are auto-set by the backend login endpoint
+    queryClient.clear();
     const userData = await getMe();
     setUser(userData);
   };
@@ -40,6 +55,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const register = async (name: string, email: string, password: string) => {
     await registerUser({ email, password, name });
     // Cookies are auto-set by the backend register endpoint
+    queryClient.clear();
     const userData = await getMe();
     setUser(userData);
   };
@@ -50,8 +66,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Even if the API call fails, clear local state
     }
-    setUser(null);
-  }, []);
+    clearSession();
+  }, [clearSession]);
 
   return (
     <AuthContext.Provider value={{ user, isAuthenticated: !!user, isLoading, login, register, logout }}>

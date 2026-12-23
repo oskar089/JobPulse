@@ -1,11 +1,32 @@
 import asyncio
+import hashlib
 import logging
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.scrapers.stealth import apply_stealth, calculate_backoff
+from app.security.browser_guard import install_request_guard
+from app.security.url_guard import assert_public_url
 
 logger = logging.getLogger(__name__)
+
+# Browser-internal URLs that never leave the page, so they cannot reach the network.
+
+# Query parameters that vary between page loads without identifying the job.
+_TRACKING_PARAMS = frozenset({"ebp", "lc", "pagenum", "position", "refid", "trackingid", "trk"})
+_TRACKING_PREFIXES = ("utm_",)
+
+_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/125.0.0.0 Safari/537.36"
+)
+
+_POSTING_TIMEOUT_MS = 15000
+_POSTING_PAUSE_SECONDS = 3
+_HTTP_ERROR = 400
+_HTTP_TOO_MANY_REQUESTS = 429
 
 
 @dataclass
@@ -38,6 +59,33 @@ class ScrapedJob:
     language: str = "en"
 
 
+def _is_tracking_param(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in _TRACKING_PARAMS or lowered.startswith(_TRACKING_PREFIXES)
+
+
+def resolve_job_identity(job: ScrapedJob, base_url: str) -> ScrapedJob:
+    """Make the job URL absolute and derive a stable ``external_id`` from it.
+
+    The identifier ignores the fragment and tracking parameters so the same
+    posting scraped twice is recognised as one job.
+    """
+    if not job.url:
+        return job
+    job.url = urljoin(base_url, job.url)
+    parts = urlsplit(job.url)
+    query = sorted(
+        (name, value)
+        for name, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not _is_tracking_param(name)
+    )
+    canonical = urlunsplit(
+        (parts.scheme, parts.netloc.lower(), parts.path.rstrip("/"), urlencode(query), "")
+    )
+    job.external_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return job
+
+
 class ScraperEngine:
     """Async Playwright-based scraping engine with configurable selectors.
 
@@ -50,15 +98,11 @@ class ScraperEngine:
         self,
         headless: bool = True,
         timeout: int = 30000,
-        linkedin_email: str | None = None,
-        linkedin_password: str | None = None,
     ) -> None:
         self.headless = headless
         self.timeout = timeout
-        self._linkedin_email = linkedin_email
-        self._linkedin_password = linkedin_password
-        self._browser = None
-        self._playwright = None
+        self._browser: Any | None = None
+        self._playwright: Any | None = None
 
     async def _get_browser(self) -> Any:
         """Lazy-init the Playwright browser instance."""
@@ -82,6 +126,8 @@ class ScraperEngine:
         Retries up to 5 times with exponential backoff and jitter.
         If all stealth retries fail, falls back to non-stealth mode once.
         """
+        await assert_public_url(url)
+
         last_error: Exception | None = None
         use_stealth = True
 
@@ -124,39 +170,6 @@ class ScraperEngine:
         """
         return await self.scrape(url, selectors, max_results=10)
 
-    async def _login_linkedin(self, context: Any) -> None:
-        """Log into LinkedIn before scraping, if credentials are configured.
-
-        LinkedIn's login page uses dynamic Sdui-generated field IDs,
-        so we locate by input[type=email] and input[type=password].
-        """
-        if not self._linkedin_email or not self._linkedin_password:
-            return
-        page = await context.new_page()
-        try:
-            logger.info("Logging into LinkedIn...")
-            await page.goto("https://www.linkedin.com/login", timeout=self.timeout)
-            await page.wait_for_timeout(5000)
-
-            email_input = page.locator("input[type=email]").first
-            password_input = page.locator("input[type=password]").first
-            await email_input.wait_for(state="attached", timeout=15000)
-            await password_input.wait_for(state="attached", timeout=5000)
-
-            # LinkedIn uses Sdui with hidden fields — force=True bypasses visibility check
-            await email_input.fill(self._linkedin_email, force=True)
-            await password_input.fill(self._linkedin_password, force=True)
-            await password_input.press("Enter")
-            await page.wait_for_timeout(5000)
-
-            current = page.url
-            if "/login" in current and "linkedin.com" in current:
-                logger.warning("LinkedIn login failed — still on login page")
-            else:
-                logger.info("LinkedIn login successful")
-        finally:
-            await page.close()
-
     async def _scrape_page(
         self,
         url: str,
@@ -174,15 +187,11 @@ class ScraperEngine:
                          before navigation. Set False for fallback mode.
         """
         browser = await self._get_browser()
-        context = await browser.new_context(
-            user_agent=(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) "
-                "Chrome/125.0.0.0 Safari/537.36"
-            ),
-        )
+        context = await browser.new_context(user_agent=_USER_AGENT)
 
         try:
+            guard = await install_request_guard(context)
+
             # Inject stealth before any navigation (Task 5.2)
             if use_stealth:
                 try:
@@ -191,13 +200,9 @@ class ScraperEngine:
                     logger.warning("Stealth injection failed: %s", exc)
                     # Continue without stealth — don't break the scrape
 
-            # LinkedIn login (if configured)
-            if "linkedin.com" in url:
-                await self._login_linkedin(context)
-
             page = None
             try:
-                page = await context.new_page()
+                page = await guard.new_page()
                 await page.goto(url, timeout=self.timeout, wait_until="domcontentloaded")
 
                 # Wait for the job card container to appear
@@ -209,7 +214,7 @@ class ScraperEngine:
                 jobs: list[ScrapedJob] = []
                 for card in cards:
                     try:
-                        job = await self._extract_job(card, selectors)
+                        job = resolve_job_identity(await self._extract_job(card, selectors), url)
                         if job.title and job.company:
                             jobs.append(job)
                     except Exception as exc:
@@ -222,6 +227,47 @@ class ScraperEngine:
                     await page.close()
         finally:
             await context.close()
+
+    async def fetch_descriptions(self, urls: list[str], selector: str) -> dict[str, str]:
+        """Read the description of each posting page, one at a time.
+
+        Postings that cannot be read are left out of the result. Stops at the
+        first rate-limit response instead of insisting.
+        """
+        browser = await self._get_browser()
+        context = await browser.new_context(user_agent=_USER_AGENT)
+        descriptions: dict[str, str] = {}
+        try:
+            guard = await install_request_guard(context)
+            page = await guard.new_page()
+            for index, url in enumerate(urls):
+                if index:
+                    await asyncio.sleep(_POSTING_PAUSE_SECONDS)
+                try:
+                    response = await page.goto(
+                        url, timeout=_POSTING_TIMEOUT_MS, wait_until="domcontentloaded"
+                    )
+                    status = response.status if response else 0
+                    if status == _HTTP_TOO_MANY_REQUESTS:
+                        logger.warning(
+                            "Rate limited after %d of %d postings; the rest wait for the next run",
+                            index,
+                            len(urls),
+                        )
+                        break
+                    if status >= _HTTP_ERROR:
+                        logger.warning("Posting %s returned HTTP %d", url, status)
+                        continue
+                    element = await page.wait_for_selector(selector, timeout=_POSTING_TIMEOUT_MS)
+                    text = (await element.inner_text()).strip()
+                except Exception as exc:
+                    logger.warning("Could not read the posting %s: %s", url, exc)
+                    continue
+                if text:
+                    descriptions[url] = text
+        finally:
+            await context.close()
+        return descriptions
 
     async def _extract_job(
         self,

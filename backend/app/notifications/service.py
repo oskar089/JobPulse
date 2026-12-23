@@ -10,6 +10,24 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+SMTP_IMPLICIT_TLS_PORT = 465
+
+
+def _tls_options() -> dict[str, bool]:
+    """Implicit TLS on port 465; otherwise require a STARTTLS upgrade."""
+    if settings.smtp_port == SMTP_IMPLICIT_TLS_PORT:
+        return {"use_tls": True}
+    return {"start_tls": True}
+
+
+DEFAULT_PREFERENCES: dict[str, bool] = {
+    "in_app": True,
+    "email": False,
+    "on_submit": True,
+    "on_fail": True,
+    "on_match": True,
+}
+
 
 class NotificationService:
     """Dispatch notifications through in-app storage and email.
@@ -63,7 +81,7 @@ class NotificationService:
         msg = EmailMessage()
         msg["From"] = settings.smtp_from
         msg["To"] = to
-        msg["Subject"] = subject
+        msg["Subject"] = " ".join(subject.split())
         msg.set_content(body)
 
         last_error: Exception | None = None
@@ -73,9 +91,8 @@ class NotificationService:
                     hostname=settings.smtp_host,
                     port=settings.smtp_port,
                     timeout=30,
+                    **_tls_options(),
                 ) as smtp:
-                    # Enforce STARTTLS — fail if server does not support it
-                    await smtp.starttls()
                     if settings.smtp_user and settings.smtp_password:
                         await smtp.login(settings.smtp_user, settings.smtp_password)
                     await smtp.send_message(msg)
@@ -106,13 +123,17 @@ class NotificationService:
                 hostname=settings.smtp_host,
                 port=settings.smtp_port,
                 timeout=10,
+                **_tls_options(),
             ) as smtp:
-                await smtp.starttls()
                 await smtp.quit()
-            logger.info("SMTP connectivity check passed for %s:%s", settings.smtp_host, settings.smtp_port)
+            logger.info(
+                "SMTP connectivity check passed for %s:%s", settings.smtp_host, settings.smtp_port
+            )
             return True
         except Exception as exc:
-            logger.warning("SMTP server unreachable at %s:%s — %s", settings.smtp_host, settings.smtp_port, exc)
+            logger.warning(
+                "SMTP server unreachable at %s:%s — %s", settings.smtp_host, settings.smtp_port, exc
+            )
             return False
 
     async def notify_application_submitted(
@@ -122,23 +143,27 @@ class NotificationService:
         user_email: str,
         job_title: str,
         company: str,
+        in_app: bool = True,
+        email: bool = True,
     ) -> None:
-        """Send in-app + email notification for a successful submission."""
+        """Notify a successful submission through the enabled channels."""
         title = "Application Submitted"
         body = f"Your application for {job_title} at {company} has been submitted."
 
-        await self.create_in_app(
-            user_id=user_id,
-            type="application_submitted",
-            title=title,
-            body=body,
-            application_id=application_id,
-        )
-        await self.send_email(
-            to=user_email,
-            subject=f"Application Submitted — {job_title} @ {company}",
-            body=body,
-        )
+        if in_app:
+            await self.create_in_app(
+                user_id=user_id,
+                type="application_submitted",
+                title=title,
+                body=body,
+                application_id=application_id,
+            )
+        if email:
+            await self.send_email(
+                to=user_email,
+                subject=f"Application Submitted — {job_title} @ {company}",
+                body=body,
+            )
 
     async def notify_application_failed(
         self,
@@ -148,22 +173,26 @@ class NotificationService:
         job_title: str,
         company: str,
         error: str,
+        in_app: bool = True,
+        email: bool = True,
     ) -> None:
-        """Send in-app + email notification for a failed submission."""
+        """Notify a failed submission through the enabled channels."""
         title = "Application Failed"
         # Sanitize error text: truncate to 200 chars, strip non-printable chars
         safe_error = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", error)[:200]
         body = f"Your application for {job_title} at {company} failed: {safe_error}"
 
-        await self.create_in_app(
-            user_id=user_id,
-            type="application_failed",
-            title=title,
-            body=body,
-            application_id=application_id,
-        )
-        await self.send_email(
-            to=user_email,
-            subject=f"Application Failed — {job_title} @ {company}",
-            body=body,
-        )
+        if in_app:
+            await self.create_in_app(
+                user_id=user_id,
+                type="application_failed",
+                title=title,
+                body=body,
+                application_id=application_id,
+            )
+        if email:
+            await self.send_email(
+                to=user_email,
+                subject=f"Application Failed — {job_title} @ {company}",
+                body=body,
+            )

@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Start Search Jobs dev environment (backend + frontend + Celery workers).
+  Start JobPulse dev environment (backend + frontend + Celery workers).
 .DESCRIPTION
   Launches all three services in separate PowerShell windows:
     1. Backend  (FastAPI / Uvicorn on :8000)
@@ -17,16 +17,21 @@ $backend = Join-Path $root "backend"
 $frontend = Join-Path $root "frontend"
 
 Write-Host "======================================" -ForegroundColor Cyan
-Write-Host "  Search Jobs -- Starting Dev Env" -ForegroundColor Cyan
+Write-Host "  JobPulse -- Starting Dev Env" -ForegroundColor Cyan
 Write-Host "======================================" -ForegroundColor Cyan
 Write-Host ""
 
 # ---- Check prerequisites ----
 Write-Host "== check Redis..." -NoNewline
+# A failing native command sets $LASTEXITCODE instead of throwing, so check both.
+$redisUp = $false
 try {
     $null = redis-cli ping 2>&1
+    $redisUp = $LASTEXITCODE -eq 0
+} catch {}
+if ($redisUp) {
     Write-Host " OK" -ForegroundColor Green
-} catch {
+} else {
     Write-Host " NOT RUNNING" -ForegroundColor Yellow
     Write-Host "  -> Start Redis manually or the app will still work (no background tasks)" -ForegroundColor Yellow
 }

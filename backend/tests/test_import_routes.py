@@ -16,6 +16,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
 from app.models import CurriculumVitae, Profile
@@ -117,6 +119,51 @@ class TestImportLinkedIn:
         assert len(body["work_experience"]) == 1
         assert body["work_experience"][0]["company"] == "Acme Corp"
         assert body["linkedin_url"] == "https://linkedin.com/in/testuser"
+
+    async def test_import_linkedin_browser_failure_returns_502(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """A non-ValueError from the free scraper (e.g. Chromium cannot launch) is a 502."""
+        with (
+            patch.object(app_settings, "linkedin_api_key", ""),
+            patch(
+                "app.scrapers.profile_scraper.LinkedInProfileScraper.parse_profile",
+                new=AsyncMock(side_effect=RuntimeError("browser closed")),
+            ),
+        ):
+            resp = await async_client.post(
+                "/api/profiles/import/linkedin",
+                json={"url": "https://linkedin.com/in/testuser"},
+                headers=auth_headers,
+            )
+
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == "LinkedIn scrape failed. Check the URL and try again."
+
+    async def test_import_linkedin_login_wall_is_not_a_session_401(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """LinkedIn rejecting the scraper must not look like an expired user session."""
+        message = "LinkedIn requires login to view this profile."
+        with (
+            patch.object(app_settings, "linkedin_api_key", ""),
+            patch(
+                "app.scrapers.profile_scraper.LinkedInProfileScraper.parse_profile",
+                new=AsyncMock(side_effect=ValueError(message)),
+            ),
+        ):
+            resp = await async_client.post(
+                "/api/profiles/import/linkedin",
+                json={"url": "https://linkedin.com/in/testuser"},
+                headers=auth_headers,
+            )
+
+        assert resp.status_code == 502
+        assert resp.json()["detail"] == message
 
     async def test_import_linkedin_invalid_url_returns_422(
         self,
@@ -322,6 +369,28 @@ class TestImportPreviewSave:
         assert len(body["education"]) == 1
         assert body["linkedin_url"] == "https://linkedin.com/in/testuser"
 
+    async def test_preview_save_creates_profile_when_missing(
+        self,
+        async_client: AsyncClient,
+        auth_headers: dict[str, str],
+    ):
+        """A user without a profile can import straight away; one is created."""
+        imported = ImportedProfile(headline="Engineer at Acme", summary="Backend developer")
+        resp = await async_client.post(
+            "/api/profiles/import/preview-save",
+            json={"preview_data": imported.model_dump()},
+            headers=auth_headers,
+        )
+
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["headline"] == "Engineer at Acme"
+        assert body["experience_level"] == "mid"
+
+        follow_up = await async_client.get("/api/profiles", headers=auth_headers)
+        assert follow_up.status_code == 200
+        assert follow_up.json()["headline"] == "Engineer at Acme"
+
     async def test_preview_save_no_overwrite_existing(
         self,
         async_client: AsyncClient,
@@ -437,6 +506,42 @@ class TestCVUpload:
         assert body["parsed_data"]["headline"] == "CV Parsed Headline"
         assert len(body["parsed_data"]["skills"]) == 1
         assert body["parsed_data"]["skills"][0]["name"] == "Python"
+
+    async def test_upload_cv_parse_failure_cleans_up(
+        self,
+        async_client: AsyncClient,
+        db_session: AsyncSession,
+        test_user: object,
+        auth_headers: dict[str, str],
+    ) -> None:
+        profile = Profile(user_id=test_user.id, experience_level="mid")
+        db_session.add(profile)
+        await db_session.flush()
+
+        with (
+            patch(
+                "app.profiles.cv_parser.CVParser.parse_cv",
+                new=AsyncMock(side_effect=ValueError("LLM timed out")),
+            ),
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("app.config.settings.upload_dir", tmpdir),
+        ):
+            response = await async_client.post(
+                "/api/profiles/cv/upload",
+                files={"file": ("resume.pdf", _TINY_PDF, "application/pdf")},
+                headers=auth_headers,
+            )
+            assert list(Path(tmpdir).glob("*.pdf")) == []
+
+        assert response.status_code == 502
+        assert response.json() == {
+            "detail": "CV parsing failed; upload could not be completed. Please try again."
+        }
+        records = await db_session.execute(
+            select(CurriculumVitae).where(CurriculumVitae.user_id == test_user.id)
+        )
+        assert records.scalars().all() == []
+        assert profile.cv_file_url is None
 
     async def test_upload_cv_non_pdf_rejected(
         self,

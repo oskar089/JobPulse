@@ -3,8 +3,8 @@
 Provides a shared ``Limiter`` instance and an ``init_rate_limiting()``
 function to wire it into the FastAPI app.
 
-Uses slowapi's in-memory storage (single-instance deployment).
-For multi-worker deployments, configure REDIS_URL to use Redis storage.
+Storage defaults to in-memory (single process). For multi-worker deployments
+set RATE_LIMIT_STORAGE_URI to a Redis URL so counters are shared.
 """
 
 from __future__ import annotations
@@ -20,23 +20,24 @@ from app.config import settings
 # Global rate limits (apply to all endpoints unless overridden)
 # Format: "rate/period" e.g., "100/minute", "1000/hour"
 GLOBAL_RATE_LIMITS: list[str] = [
-    "200/minute",   # General API limit
-    "1000/hour",    # Hourly burst protection
+    "200/minute",  # General API limit
+    "1000/hour",  # Hourly burst protection
 ]
 
 # Stricter limits for auth endpoints (defined in auth/router.py via @limiter.limit)
 # These are in addition to global limits
+
 
 def _get_client_ip(request: Request) -> str:
     """Use the connection peer; untrusted forwarding headers are spoofable."""
     return get_remote_address(request)
 
 
-# In-memory limiter (default)
+# Created once at import time so route decorators and app.state share the same instance.
 limiter = Limiter(
     key_func=_get_client_ip,
     default_limits=GLOBAL_RATE_LIMITS,  # type: ignore[arg-type]
-    storage_uri="memory://",
+    storage_uri=settings.rate_limit_storage_uri,
 )
 
 
@@ -46,15 +47,6 @@ def init_rate_limiting(app: FastAPI) -> None:
     Must be called after the app is created but before running.
     Registers the limiter in ``app.state`` and adds the 429 handler.
     """
-    # If Redis is configured, use Redis storage for distributed rate limiting
-    if settings.redis_url:
-        global limiter
-        limiter = Limiter(
-            key_func=_get_client_ip,
-            default_limits=GLOBAL_RATE_LIMITS,  # type: ignore[arg-type]
-            storage_uri=settings.redis_url,
-        )
-
     app.state.limiter = limiter
 
     # Custom 429 handler with structured response

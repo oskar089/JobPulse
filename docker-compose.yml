@@ -1,5 +1,5 @@
 # =============================================================================
-#  Search Jobs — Docker Compose
+#  JobPulse — Docker Compose
 #  Backend: FastAPI + Celery | Frontend: React/Vite | DB: PostgreSQL 16
 # =============================================================================
 #
@@ -21,7 +21,7 @@ services:
   # PostgreSQL 16 — primary database (internal network only)
   # --------------------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.4-alpine
     restart: unless-stopped
     expose:
       - "5432"
@@ -49,15 +49,18 @@ services:
   # Redis 7 — Celery broker & result backend (internal network only)
   # --------------------------------------------------------------------------
   redis:
-    image: redis:7-alpine
+    image: redis:7.4-alpine
     restart: unless-stopped
     expose:
       - "6379"
     volumes:
       - redis_data:/data
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    environment:
+      # redis-cli reads the password from here instead of the process arguments
+      REDISCLI_AUTH: "${REDIS_PASSWORD}"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -88,11 +91,18 @@ services:
       # Override connection strings for Docker networking
       DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-searchjobs}"
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      # Shared rate-limit counters across Uvicorn workers (separate Redis DB)
+      RATE_LIMIT_STORAGE_URI: "redis://:${REDIS_PASSWORD}@redis:6379/1"
+      # Used by docker-entrypoint.sh to wait for PostgreSQL
+      POSTGRES_HOST: "postgres"
+      POSTGRES_USER: "${POSTGRES_USER}"
+      # Only the API service applies Alembic migrations on startup
+      RUN_MIGRATIONS: "true"
 
-      # App config (override via .env)
+      # App config (override via .env). DEBUG is derived from APP_ENV:
+      # production keeps debug off, cookies Secure and API docs hidden.
       APP_NAME: "${APP_NAME:-JobPulse}"
-      APP_ENV: "${APP_ENV:-development}"
-      DEBUG: "${DEBUG:-true}"
+      APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       APP_URL: "${APP_URL:-http://localhost:5173}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
@@ -100,7 +110,7 @@ services:
       # Auth
       JWT_SECRET: "${JWT_SECRET}"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
-      JWT_EXPIRES_IN_MINUTES: "${JWT_EXPIRES_IN_MINUTES:-10080}"
+      JWT_EXPIRES_IN_MINUTES: "${JWT_EXPIRES_IN_MINUTES:-15}"
 
       # Redis auth
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
@@ -140,7 +150,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      # Margin for Alembic migrations before Uvicorn starts
+      start_period: 90s
     deploy:
       resources:
         limits:
@@ -161,16 +172,17 @@ services:
     environment:
       DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-searchjobs}"
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      POSTGRES_HOST: "postgres"
+      POSTGRES_USER: "${POSTGRES_USER}"
 
-      APP_NAME: "${APP_NAME:-Search Jobs}"
-      APP_ENV: "${APP_ENV:-development}"
-      DEBUG: "${DEBUG:-false}"
+      APP_NAME: "${APP_NAME:-JobPulse}"
+      APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
 
       JWT_SECRET: "${JWT_SECRET}"
       JWT_ALGORITHM: "${JWT_ALGORITHM:-HS256}"
-      JWT_EXPIRES_IN_MINUTES: "${JWT_EXPIRES_IN_MINUTES:-10080}"
+      JWT_EXPIRES_IN_MINUTES: "${JWT_EXPIRES_IN_MINUTES:-15}"
 
       # Redis auth
       REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
@@ -180,11 +192,11 @@ services:
       LLM_API_URL: "${LLM_API_URL:-https://api.openai.com/v1/chat/completions}"
 
       MATCH_THRESHOLD: "${MATCH_THRESHOLD:-75}"
+      # Off by default: submitting applications is irreversible
+      AUTO_APPLY_ENABLED: "${AUTO_APPLY_ENABLED:-false}"
 
       LINKEDIN_API_KEY: "${LINKEDIN_API_KEY:-}"
       LINKEDIN_API_URL: "${LINKEDIN_API_URL:-https://api.scrapin.io}"
-      LINKEDIN_EMAIL: "${LINKEDIN_EMAIL:-}"
-      LINKEDIN_PASSWORD: "${LINKEDIN_PASSWORD:-}"
 
       UPLOAD_DIR: "/app/uploads/cv"
 
@@ -200,6 +212,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # service_started, not service_healthy: the API /health probes Celery, so a
+      # healthy gate would deadlock a cold start (the worker waits for the API,
+      # the API reports 503 until a worker answers).
+      backend:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "celery -A app.celery_app inspect ping >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -229,10 +246,11 @@ services:
     environment:
       DATABASE_URL: "postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-searchjobs}"
       REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379/0"
+      POSTGRES_HOST: "postgres"
+      POSTGRES_USER: "${POSTGRES_USER}"
 
-      APP_NAME: "${APP_NAME:-Search Jobs}"
-      APP_ENV: "${APP_ENV:-development}"
-      DEBUG: "${DEBUG:-false}"
+      APP_NAME: "${APP_NAME:-JobPulse}"
+      APP_ENV: "${APP_ENV:-production}"
 
       JWT_SECRET: "${JWT_SECRET}"
 
@@ -252,6 +270,11 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # service_started, not service_healthy: the API /health probes Celery, so a
+      # healthy gate would deadlock a cold start (the worker waits for the API,
+      # the API reports 503 until a worker answers).
+      backend:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "pgrep -f 'celery.*beat' >/dev/null 2>&1 || exit 1"]
       interval: 30s
@@ -265,7 +288,7 @@ services:
           memory: "256M"
     networks:
       - internal
-    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info"]
+    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
 
   # --------------------------------------------------------------------------
   # Frontend — React / Vite (production build served by nginx)
@@ -276,11 +299,12 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5173:80"
+      # Local access only; put a TLS-terminating reverse proxy in front for public use
+      - "127.0.0.1:5173:8080"
     depends_on:
       - backend
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:80"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -1,6 +1,8 @@
-import asyncio
 import logging
 import random
+
+from app.security.browser_guard import install_request_guard
+from app.security.url_guard import UnsafeURLError, assert_public_url
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +46,11 @@ class AutoApplicator:
         Returns ``{"status": "submitted"}`` on success,
         or ``{"status": "failed", "error": "..."}`` on failure.
         """
+        try:
+            await assert_public_url(job_url)
+        except UnsafeURLError as exc:
+            return {"status": "failed", "error": f"Unsafe job URL: {exc}"}
+
         browser = await self._get_browser()
         context = await browser.new_context(
             user_agent=(
@@ -54,7 +61,8 @@ class AutoApplicator:
         )
         page = None
         try:
-            page = await context.new_page()
+            guard = await install_request_guard(context)
+            page = await guard.new_page()
             await page.goto(job_url, timeout=self.timeout, wait_until="domcontentloaded")
 
             # --- Find & click apply button ---
@@ -86,10 +94,14 @@ class AutoApplicator:
 
             # --- Fill form fields ---
             await self._type_with_delay(
-                page, 'input[name="name"], input[id*="name"]', name,
+                page,
+                'input[name="name"], input[id*="name"]',
+                name,
             )
             await self._type_with_delay(
-                page, 'input[type="email"], input[name="email"]', email,
+                page,
+                'input[type="email"], input[name="email"]',
+                email,
             )
             await self._type_with_delay(
                 page,
@@ -128,7 +140,7 @@ class AutoApplicator:
 
         except Exception as exc:
             logger.error("Auto-apply failed for %s: %s", job_url, exc)
-            return {"status": "failed", "error": str(exc)}
+            return {"status": "failed", "error": "Browser automation failed."}
 
         finally:
             if page is not None:

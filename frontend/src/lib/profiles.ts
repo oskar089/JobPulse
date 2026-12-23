@@ -1,4 +1,4 @@
-import { api, API_BASE, ApiError } from "./api";
+import { api, apiFetch } from "./api";
 import type {
   Profile,
   ProfileUpdate,
@@ -13,7 +13,7 @@ export async function getMyProfile(): Promise<Profile> {
 
 export async function updateMyProfile(data: ProfileUpdate): Promise<Profile> {
   return api<Profile>("/profiles", {
-    method: "PATCH",
+    method: "PUT",
     body: JSON.stringify(data),
   });
 }
@@ -46,26 +46,14 @@ export async function previewSave(data: MergeRequest): Promise<Profile> {
 export async function uploadCv(file: File): Promise<CVParseResult> {
   const formData = new FormData();
   formData.append("file", file);
-  const res = await fetch(`${API_BASE}/profiles/cv/upload`, {
-    method: "POST",
-    credentials: "include",
-    body: formData,
-  });
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new ApiError(error.detail || "Upload failed", res.status);
-  }
-  return res.json();
+  return api<CVParseResult>("/profiles/cv/upload", { method: "POST", body: formData });
 }
 
 export async function downloadCv(cvId: string): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/profiles/cv/download/${cvId}`, {
-    credentials: "include",
-  });
-  if (!res.ok) throw new ApiError("Download failed", res.status);
+  const res = await apiFetch(`/profiles/cv/download/${encodeURIComponent(cvId)}`);
   return res.blob();
 }
 
 export async function deleteCv(cvId: string): Promise<void> {
-  return api<void>(`/profiles/cv/${cvId}`, { method: "DELETE" });
+  return api<void>(`/profiles/cv/${encodeURIComponent(cvId)}`, { method: "DELETE" });
 }

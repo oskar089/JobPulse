@@ -8,11 +8,11 @@ creates a PipelineRun record per portal, and dispatches the orchestrator.
 import logging
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.celery_app import celery_app
 from app.database import async_session_factory
-from app.models import PipelineRun, Portal
+from app.models import PipelineRun, Portal, UserPortalPreference
 from app.tasks import run_async
 
 logger = logging.getLogger(__name__)
@@ -27,10 +27,22 @@ def scheduled_pipeline_check() -> dict:
 async def _scheduled_pipeline_check() -> dict:
     """Core logic: query enabled portals, group by user, create & dispatch runs."""
     async with async_session_factory() as session:
+        # Built-in portals are loaded even when disabled: a user preference can enable them.
         result = await session.execute(
-            select(Portal).where(Portal.is_enabled),
+            select(Portal).where(or_(Portal.is_enabled, Portal.user_id.is_(None))),
         )
         portals_raw = result.scalars().all()
+        preferences_result = await session.execute(
+            select(
+                UserPortalPreference.user_id,
+                UserPortalPreference.portal_id,
+                UserPortalPreference.is_enabled,
+            )
+        )
+        preferences = {
+            (pref_user_id, portal_id): is_enabled
+            for pref_user_id, portal_id, is_enabled in preferences_result.all()
+        }
 
     if not portals_raw:
         logger.info("No enabled portals found — skipping scheduled check")
@@ -42,6 +54,9 @@ async def _scheduled_pipeline_check() -> dict:
     for p in portals_raw:
         if p.user_id is not None:
             user_portals_map.setdefault(p.user_id, []).append(p)
+    # Users who own no portal still run the built-ins they enabled for themselves.
+    for pref_user_id, _portal_id in (key for key, enabled in preferences.items() if enabled):
+        user_portals_map.setdefault(pref_user_id, [])
 
     if not user_portals_map:
         logger.info("No user-owned portals found — skipping scheduled check")
@@ -56,7 +71,8 @@ async def _scheduled_pipeline_check() -> dict:
         # app/pipeline/router.py trigger_pipeline).
         seen: dict[str, Portal] = {}
         for p in builtin_portals:
-            seen[p.name] = p
+            if preferences.get((user_id, p.id), p.is_enabled):
+                seen[p.name] = p
         for p in user_portals:
             if p.name in seen:
                 existing = seen[p.name]
@@ -79,15 +95,18 @@ async def _scheduled_pipeline_check() -> dict:
                     trigger="scheduled",
                 )
                 session.add(pipeline_run)
-                runs.append({
-                    "pipeline_run_id": pipeline_run.id,
-                    "portal_id": portal.id,
-                    "portal_name": portal.name,
-                })
+                runs.append(
+                    {
+                        "pipeline_run_id": pipeline_run.id,
+                        "portal_id": portal.id,
+                        "portal_name": portal.name,
+                    }
+                )
             await session.commit()
 
         # --- Dispatch Celery tasks (lazy import to avoid circular dependency) ---
         from app.tasks.orchestrator import run_pipeline as run_pipeline_task  # noqa: PLC0415
+
         for run in runs:
             try:
                 run_pipeline_task.delay(run["pipeline_run_id"])
@@ -95,7 +114,8 @@ async def _scheduled_pipeline_check() -> dict:
             except Exception as exc:
                 logger.warning(
                     "Failed to dispatch pipeline %s: %s",
-                    run["pipeline_run_id"], exc,
+                    run["pipeline_run_id"],
+                    exc,
                 )
                 # Mark as failed in DB to avoid orphaned "pending" runs
                 async with async_session_factory() as session:
@@ -108,7 +128,8 @@ async def _scheduled_pipeline_check() -> dict:
 
     logger.info(
         "Scheduled check complete — %d runs created, %d dispatch failures",
-        total_created, total_failed,
+        total_created,
+        total_failed,
     )
 
     return {

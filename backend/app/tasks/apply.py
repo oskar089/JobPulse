@@ -13,7 +13,9 @@ from app.tasks import run_async
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, max_retries=2, default_retry_delay=120, acks_late=True, reject_on_worker_lost=True)
+@celery_app.task(
+    bind=True, max_retries=2, default_retry_delay=120, acks_late=True, reject_on_worker_lost=True
+)
 def apply_to_job(
     self,  # noqa: ARG001
     application_id: str,
@@ -39,7 +41,6 @@ async def _apply_to_job(
             raise ValueError(f"Application {application_id} not found")
 
         app_row.status = "applying"
-        await session.flush()
 
         job = await session.get(StoredJob, app_row.stored_job_id)
         user = await session.get(User, user_id)
@@ -51,6 +52,7 @@ async def _apply_to_job(
             select(Profile).where(Profile.user_id == user_id),
         )
         profile = result.scalar_one_or_none()
+        await session.commit()
 
     if job is None:
         return await _fail_application(application_id, "StoredJob not found")
@@ -61,6 +63,10 @@ async def _apply_to_job(
         "target_roles": profile.target_roles if profile else [],
         "tech_stack": profile.tech_stack if profile else [],
         "experience_level": profile.experience_level if profile else "professional",
+        "skills": (profile.skills or []) if profile else [],
+        "work_experience": (profile.work_experience or []) if profile else [],
+        "headline": (profile.headline or "") if profile else "",
+        "summary": (profile.summary or "") if profile else "",
     }
 
     # --- Generate cover letter ---
@@ -79,7 +85,7 @@ async def _apply_to_job(
         logger.error("Cover letter generation failed for app %s: %s", application_id, exc)
         return await _fail_application(
             application_id,
-            f"Cover letter generation failed: {exc}",
+            "Cover letter generation failed.",
             pipeline_run_id,
         )
 
@@ -104,7 +110,7 @@ async def _apply_to_job(
         logger.error("Auto-apply failed for app %s: %s", application_id, exc)
         return await _fail_application(
             application_id,
-            f"Auto-apply error: {exc}",
+            "Automatic application failed.",
             pipeline_run_id,
         )
 
@@ -123,6 +129,7 @@ async def _apply_to_job(
 
         # Update pipeline steps
         from app.models import PipelineRun
+
         pipeline = await session.get(PipelineRun, pipeline_run_id)
         if pipeline:
             step_key = f"apply:{application_id}"
@@ -135,7 +142,6 @@ async def _apply_to_job(
                     "error": result.get("error"),
                 },
             }
-            pipeline.status = "applying"  # keep applying while more apps exist
         await session.commit()
 
     return {
@@ -158,6 +164,7 @@ async def _fail_application(
             app_row.error_message = error
         if pipeline_run_id:
             from app.models import PipelineRun
+
             pipeline = await session.get(PipelineRun, pipeline_run_id)
             if pipeline:
                 step_key = f"apply:{application_id}"

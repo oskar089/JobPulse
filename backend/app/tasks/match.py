@@ -8,14 +8,17 @@ from sqlalchemy import select
 from app.celery_app import celery_app
 from app.config import settings
 from app.database import async_session_factory
-from app.matching.engine import MatcherEngine
+from app.matching.engine import EXPIRED_FLAG, MatcherEngine
 from app.models import Application, PipelineRun, Profile, StoredJob
+from app.security.posting_integrity import inspect_posting
 from app.tasks import run_async
 
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, max_retries=2, default_retry_delay=30, acks_late=True, reject_on_worker_lost=True)
+@celery_app.task(
+    bind=True, max_retries=2, default_retry_delay=30, acks_late=True, reject_on_worker_lost=True
+)
 def match_applications(
     self,  # noqa: ARG001
     user_id: str,
@@ -37,7 +40,6 @@ async def _match_applications(
         if pipeline is None:
             raise ValueError(f"PipelineRun {pipeline_run_id} not found")
         pipeline.status = "matching"
-        await session.flush()
 
         # Load profile
         result = await session.execute(
@@ -62,6 +64,7 @@ async def _match_applications(
             "locations": profile.locations,
             "remote_only": profile.remote_only,
             "languages": profile.languages,
+            "deal_breakers": profile.deal_breakers or [],
         }
 
         # Load scraped jobs for this pipeline's portal
@@ -73,18 +76,44 @@ async def _match_applications(
         )
         jobs = result.scalars().all()
 
+        # Jobs the user already has an application for must not be applied to again
+        result = await session.execute(
+            select(Application.stored_job_id).where(Application.user_id == user_id),
+        )
+        already_applied = set(result.scalars().all())
+        await session.commit()
+
     # --- Score each job (no session needed) ---
-    scored: list[tuple[StoredJob, float, dict]] = []
+    scored: list[tuple[StoredJob, float, dict, bool]] = []
+    blocked = 0
     for job in jobs:
+        if job.id in already_applied:
+            continue
+        integrity = inspect_posting(job.description)
+        if integrity.verdict == "blocked":
+            blocked += 1
+            logger.warning(
+                "Posting %s blocked by integrity gate: %s", job.id, ", ".join(integrity.findings)
+            )
+            continue
         job_dict = {
             "title": job.title,
             "company": job.company,
-            "description": job.description,
+            "description": integrity.text,
             "location": job.location,
             "language": job.language,
+            "posted_at": job.posted_at,
         }
         match = engine.score(profile_dict, job_dict)
-        scored.append((job, match.score, match.factors))
+        eligible = not match.vetoed and EXPIRED_FLAG not in match.flags
+        details = {
+            "factors": match.factors,
+            "strengths": match.strengths,
+            "gaps": match.gaps,
+            "flags": match.flags,
+            "integrity": list(integrity.findings),
+        }
+        scored.append((job, match.score, details, eligible))
 
     # --- Create Application rows for jobs above threshold ---
     created = 0
@@ -93,8 +122,9 @@ async def _match_applications(
         if pipeline is None:
             raise ValueError(f"PipelineRun {pipeline_run_id} not found")
 
-        for job, score, factors in scored:
-            if score >= threshold:
+        for job, score, details, eligible in scored:
+            accepted = eligible and score >= threshold
+            if accepted:
                 app = Application(
                     id=str(uuid.uuid4()),
                     user_id=user_id,
@@ -102,14 +132,19 @@ async def _match_applications(
                     pipeline_run_id=pipeline_run_id,
                     status="pending",
                     match_score=score,
+                    match_details=details,
                 )
                 session.add(app)
                 created += 1
 
             # Always log score (even below threshold) for analytics
             logger.info(
-                "Match: job=%s score=%.1f threshold=%.1f above=%s",
-                job.id, score, threshold, score >= threshold,
+                "Match: job=%s score=%.1f threshold=%.1f accepted=%s flags=%s",
+                job.id,
+                score,
+                threshold,
+                accepted,
+                details["flags"],
             )
 
         pipeline.steps = {
@@ -117,6 +152,7 @@ async def _match_applications(
             "match": {
                 "status": "completed",
                 "jobs_scored": len(scored),
+                "jobs_blocked": blocked,
                 "applications_created": created,
                 "threshold": threshold,
             },
@@ -125,6 +161,13 @@ async def _match_applications(
 
     logger.info(
         "Matched %d jobs — %d applications created (threshold=%.1f)",
-        len(scored), created, threshold,
+        len(scored),
+        created,
+        threshold,
     )
-    return {"status": "completed", "jobs_scored": len(scored), "applications_created": created}
+    return {
+        "status": "completed",
+        "jobs_scored": len(scored),
+        "jobs_blocked": blocked,
+        "applications_created": created,
+    }

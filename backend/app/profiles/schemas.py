@@ -1,6 +1,14 @@
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, Field, HttpUrl, StringConstraints, field_validator
+
+MAX_DEAL_BREAKERS = 50
+MAX_DEAL_BREAKER_LENGTH = 100
+
+DealBreaker = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_DEAL_BREAKER_LENGTH)
+]
 
 # ---------------------------------------------------------------------------
 # Import / CV item schemas
@@ -24,7 +32,7 @@ class EducationItem(BaseModel):
     institution: str
     degree: str
     field: str | None = None
-    start_date: str
+    start_date: str = ""
     end_date: str | None = None
     description: str | None = None
 
@@ -102,6 +110,7 @@ class ProfileResponse(BaseModel):
     remote_only: bool = False
     languages: list[str] = []
     is_active: bool = True
+    deal_breakers: list[str] = []
 
     # Profile import / CV fields
     headline: str | None = None
@@ -126,6 +135,8 @@ class ProfileUpdate(BaseModel):
     remote_only: bool | None = None
     languages: list[str] | None = None
     is_active: bool | None = None
+    # Not nullable: the column is NOT NULL; send [] to clear
+    deal_breakers: list[DealBreaker] = Field(default_factory=list, max_length=MAX_DEAL_BREAKERS)
 
     # Profile import / CV fields
     headline: str | None = None

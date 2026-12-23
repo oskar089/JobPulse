@@ -13,7 +13,7 @@ JobPulse is a full-stack job search automation platform that **scrapes, matches,
 | 🕷️ **Scrape** | Crawls job portals (LinkedIn, Infojobs, custom) | Playwright + stealth anti-detection |
 | 🧠 **Match** | Scores jobs against your CV & preferences | LLM-powered semantic matching |
 | ✍️ **Generate** | Writes tailored cover letters | OpenAI / any LLM API |
-| 🤖 **Apply** | Auto-submits applications on your behalf | Playwright form-filling |
+| 🤖 **Apply** | Leaves matches pending for your review; auto-submits only if you opt in | Playwright form-filling |
 | 🔔 **Notify** | Sends real-time status updates | In-app + email (SMTP) |
 | 📊 **Track** | Manages the entire pipeline | Celery + Redis orchestration |
 
@@ -44,9 +44,9 @@ JobPulse is a full-stack job search automation platform that **scrapes, matches,
 | **Queue** | Celery 5 + Redis 7 (broker & result backend) |
 | **Scraping** | Playwright + Playwright-Stealth |
 | **AI** | OpenAI-compatible API (GPT-4, Claude, local LLMs) |
-| **Frontend** | React 18, TypeScript, Vite, TanStack Query |
+| **Frontend** | React 19, TypeScript, Vite, TanStack Query |
 | **Auth** | JWT (access + refresh rotation), httpOnly cookies, bcrypt |
-| **Infra** | Docker Compose (5 services), health checks, resource limits |
+| **Infra** | Docker Compose (5 core services + optional Celery Beat), health checks, resource limits |
 
 ---
 
@@ -54,12 +54,17 @@ JobPulse is a full-stack job search automation platform that **scrapes, matches,
 
 ```bash
 # 1. Clone & enter
-git clone https://github.com/oskar089/search_jobs.git
+git clone https://github.com/oskar089/JobPulse.git search_jobs
 cd search_jobs
 
 # 2. Configure secrets
 cp .env.example .env
-# Edit .env — set JWT_SECRET, DATABASE_URL, REDIS_URL, LLM_API_KEY
+# Set POSTGRES_USER, POSTGRES_PASSWORD, REDIS_PASSWORD, and a unique JWT_SECRET (32+ chars).
+# Compose derives DATABASE_URL, REDIS_URL and RATE_LIMIT_STORAGE_URI from these values;
+# LLM_API_KEY is optional for startup but required for AI features.
+# AUTO_APPLY_ENABLED defaults to false: matched jobs stay "pending" until you apply yourself.
+# Set it to true to let the worker write a cover letter and submit applications for you.
+# Ports bind to 127.0.0.1 only; use a TLS-terminating reverse proxy for public access.
 
 # 3. Launch everything
 docker compose up -d
@@ -71,21 +76,42 @@ docker compose --profile beat up -d
 open http://localhost:5173
 ```
 
+### Upgrading from an older Docker setup
+
+Containers now run as the non-root user `app` (uid 10001). A `search_jobs_uploads`
+volume created by an older version is owned by `root`, so CV uploads fail with
+`500` and `Permission denied: '/app/uploads/cv/...'` in the backend logs. Fix the
+volume ownership once (no data is removed; on Git Bash on Windows prefix the command
+with `MSYS_NO_PATHCONV=1`):
+
+```bash
+docker compose run --rm --no-deps -u root --entrypoint chown backend 10001:10001 /app/uploads /app/uploads/cv
+```
+
+Fresh installs are unaffected.
+
 ### Without Docker
 
 ```bash
 # Backend
 cd backend
-python -m venv .venv && source .venv/bin/activate
+# Configure backend/.env from backend/.env.example with reachable PostgreSQL,
+# Redis, and a unique JWT_SECRET before starting the app.
+python -m venv .venv
+# Activate the venv for your shell (e.g. source .venv/bin/activate on Unix).
 pip install -r requirements.txt
+alembic upgrade head
 uvicorn app.main:app --reload
 
-# Worker (separate terminal)
+# Worker (separate terminal, from the repository root, with the same environment)
+cd backend
 celery -A app.celery_app worker --loglevel=info
 
-# Frontend (separate terminal)
+# Frontend (separate terminal, from the repository root)
 cd frontend
-npm install && npm run dev
+npm install
+# Vite proxies /api to http://localhost:8000 (override with VITE_PROXY_TARGET):
+npm run dev
 ```
 
 ---
@@ -94,15 +120,44 @@ npm install && npm run dev
 
 ```bash
 cd backend
-pytest -v -m "not e2e"     # Unit + integration without live services
-pytest -v -m e2e           # Browser E2E (requires frontend, backend and Chromium)
-pytest --cov=app --cov-report=term-missing -m "not e2e"
+python -m pytest -v -m "not e2e"  # Unit + integration; no live services required
+# Run browser tests ONLY against disposable, isolated frontend, backend, PostgreSQL,
+# and Redis services; install Playwright Chromium first (playwright install chromium).
+# Set FRONTEND_URL, API_URL, TEST_EMAIL, TEST_PASSWORD for that isolated stack.
+python -m pytest -v -m e2e
+python -m pytest -m "not e2e" --cov=app --cov-report=term-missing
+```
 
-cd ../frontend
-npm ci
-npm run lint
-npm run typecheck
-npm test
+---
+
+## ⚙️ Development Commands
+
+```bash
+# Quick start with Make (recommended)
+make install           # Install all deps
+make dev               # Start everything (Docker)
+make docker-up-beat    # Start everything + periodic scheduler
+make test              # Run backend + frontend tests (backend includes live E2E)
+make lint              # Run all linters
+make typecheck         # Run type checkers
+make format            # Auto-format code
+
+# Or manually:
+# Backend
+cd backend && uv run uvicorn app.main:app --reload
+cd backend && uv run celery -A app.celery_app worker --loglevel=info
+
+# Frontend
+cd frontend && npm run dev
+cd frontend && npm run test
+cd frontend && npm run lint
+```
+
+### Pre-commit Hooks
+
+```bash
+make install-hooks     # Install git hooks
+pre-commit run --all-files  # Run manually
 ```
 
 ---
@@ -113,10 +168,9 @@ npm test
 - **Account lockout** after 5 failed login attempts (15 min cooldown)
 - **Rate limiting** on auth endpoints (slowapi)
 - **Passwords**: bcrypt hashing, 8+ char minimum, uppercase + number required
-- **Cookies**: httpOnly, Secure, SameSite=Lax — no localStorage tokens
+- **Cookies**: httpOnly, SameSite=Lax; Secure outside development — no localStorage tokens
 - **Startup validation**: fails closed if JWT_SECRET < 32 chars or DB/Redis missing
 - **CV upload**: magic byte validation, size capped at 10 MB
-- **Scraper network isolation**: runs in container with restricted egress
 - **No email enumeration**: forgot-password always returns 200
 
 ---
@@ -140,16 +194,19 @@ search_jobs/
 │   │   ├── notifications/  # In-app + email notifications
 │   │   ├── tasks/          # Celery tasks (scrape, match, apply, notify)
 │   │   └── models/         # SQLAlchemy models
-│   ├── migrations/         # Alembic
+│   ├── alembic/            # Alembic migrations
 │   └── tests/
 ├── frontend/
 │   └── src/
-│       ├── pages/          # 8 pages (Login, Dashboard, Portals, etc.)
+│       ├── pages/          # Login, Dashboard, Portals, and other views
 │       ├── components/     # Layout, Modal, UI components
 │       ├── lib/            # API client, auth, typed services
 │       ├── context/        # AuthContext
 │       └── types/          # TypeScript interfaces
-├── docker-compose.yml      # 5 services + optional Celery Beat
+├── docker-compose.yml      # 5 core services + optional Celery Beat
+├── Makefile                # Common dev commands
+├── .github/workflows/ci.yml  # GitHub Actions CI
+├── .pre-commit-config.yaml   # Pre-commit hooks
 └── README.md
 ```
 
@@ -159,8 +216,8 @@ search_jobs/
 
 | Service | Port | Purpose |
 |---------|------|---------|
-| `frontend` | `:5173` | React SPA (nginx in production) |
-| `backend` | `:8000` | FastAPI REST API |
+| `frontend` | `127.0.0.1:5173` | React SPA served by nginx in Compose |
+| `backend` | `127.0.0.1:8000` | FastAPI REST API (runs Alembic migrations on startup) |
 | `celery-worker` | — | Async task processor |
 | `celery-beat` | — | Periodic scheduler (opt-in) |
 | `postgres` | — | Primary database |

@@ -20,7 +20,7 @@ class TestValidateFile:
     """validate_file() must validate PDFs by extension, content-type, and magic bytes."""
 
     @pytest.mark.asyncio
-    async def test_valid_pdf_passes(self):
+    async def test_valid_pdf_passes(self) -> None:
         """Valid PDF with .pdf ext, application/pdf content-type, and %PDF magic bytes passes."""
         mock_file = MagicMock(spec=UploadFile)
         mock_file.filename = "resume.pdf"
@@ -34,7 +34,7 @@ class TestValidateFile:
         mock_file.read.assert_awaited_once()
 
     @pytest.mark.asyncio
-    async def test_rejects_wrong_extension(self):
+    async def test_rejects_wrong_extension(self) -> None:
         """File with .exe extension is rejected even if content-type is PDF."""
         mock_file = MagicMock(spec=UploadFile)
         mock_file.filename = "resume.exe"
@@ -46,7 +46,7 @@ class TestValidateFile:
         assert exc.value.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_rejects_wrong_content_type(self):
+    async def test_rejects_wrong_content_type(self) -> None:
         """File with non-PDF content-type is rejected even if extension is .pdf."""
         mock_file = MagicMock(spec=UploadFile)
         mock_file.filename = "resume.pdf"
@@ -58,7 +58,7 @@ class TestValidateFile:
         assert exc.value.status_code == 422
 
     @pytest.mark.asyncio
-    async def test_rejects_wrong_magic_bytes(self):
+    async def test_rejects_wrong_magic_bytes(self) -> None:
         """File with .pdf extension and PDF content-type but wrong magic bytes is rejected."""
         mock_file = MagicMock(spec=UploadFile)
         mock_file.filename = "fake.pdf"
@@ -79,7 +79,7 @@ class TestPathTraversal:
     """
 
     @pytest.mark.asyncio
-    async def test_serve_rejects_non_uuid(self):
+    async def test_serve_rejects_non_uuid(self) -> None:
         """serve() rejects non-UUID cv_id with FileNotFoundError."""
         with tempfile.TemporaryDirectory() as tmpdir:
             service = FileStorageService(upload_dir=tmpdir)
@@ -87,7 +87,7 @@ class TestPathTraversal:
                 service.serve("not-a-uuid-at-all")
 
     @pytest.mark.asyncio
-    async def test_serve_rejects_path_traversal_even_when_file_exists(self):
+    async def test_serve_rejects_path_traversal_even_when_file_exists(self) -> None:
         """serve() rejects path traversal even if the resolved file exists outside upload dir."""
         with tempfile.TemporaryDirectory() as tmpdir:
             # Create a file OUTSIDE the upload directory
@@ -106,7 +106,7 @@ class TestPathTraversal:
                 service.serve("../outside")
 
     @pytest.mark.asyncio
-    async def test_delete_rejects_non_uuid(self):
+    async def test_delete_rejects_non_uuid(self) -> None:
         """delete() rejects non-UUID cv_id with FileNotFoundError."""
         with tempfile.TemporaryDirectory() as tmpdir:
             service = FileStorageService(upload_dir=tmpdir)
@@ -118,7 +118,7 @@ class TestFileStorageService:
     """Suite for FileStorageService save/serve/delete operations."""
 
     @pytest.mark.asyncio
-    async def test_save_returns_cv_response_with_metadata(self):
+    async def test_save_returns_cv_response_with_metadata(self) -> None:
         """save() returns a CVResponse with id, filename, file_size, user_id.
 
         When a file is saved, the response must contain non-empty metadata
@@ -138,7 +138,7 @@ class TestFileStorageService:
             assert result.user_id == "user-abc"
 
     @pytest.mark.asyncio
-    async def test_save_writes_file_to_disk(self):
+    async def test_save_writes_file_to_disk(self) -> None:
         """save() writes the file content to the upload directory.
 
         After saving, the file must exist on disk at the expected path
@@ -159,7 +159,7 @@ class TestFileStorageService:
             assert saved_path.read_bytes() == content
 
     @pytest.mark.asyncio
-    async def test_serve_returns_file_response_with_correct_media_type(self):
+    async def test_serve_returns_file_response_with_correct_media_type(self) -> None:
         """serve() returns a FileResponse with application/pdf media type.
 
         When a stored CV is requested by id, the response must stream the PDF
@@ -179,7 +179,7 @@ class TestFileStorageService:
             assert response.media_type == "application/pdf"
 
     @pytest.mark.asyncio
-    async def test_serve_raises_on_nonexistent_cv(self):
+    async def test_serve_raises_on_nonexistent_cv(self) -> None:
         """serve() raises FileNotFoundError when the CV id does not exist."""
         with tempfile.TemporaryDirectory() as tmpdir:
             service = FileStorageService(upload_dir=tmpdir)
@@ -187,7 +187,7 @@ class TestFileStorageService:
                 service.serve("nonexistent-id")
 
     @pytest.mark.asyncio
-    async def test_delete_removes_file_and_returns_none(self):
+    async def test_delete_removes_file_and_returns_none(self) -> None:
         """delete() removes the file from disk and returns None.
 
         After deletion, the file must no longer exist on disk.
@@ -211,7 +211,7 @@ class TestFileStorageService:
             assert not saved_path.exists()
 
     @pytest.mark.asyncio
-    async def test_delete_raises_on_nonexistent_cv(self):
+    async def test_delete_raises_on_nonexistent_cv(self) -> None:
         """delete() raises FileNotFoundError when the CV id does not exist."""
         with tempfile.TemporaryDirectory() as tmpdir:
             service = FileStorageService(upload_dir=tmpdir)

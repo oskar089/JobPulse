@@ -1,14 +1,20 @@
 """Seed the database with built-in job portals for Argentina."""
 import asyncio
+import sys
+
+# Windows consoles default to cp1252, which cannot encode the emoji used in
+# the success prints. Force UTF-8 so the script completes cleanly.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.config import settings
+
 # Same DB URL as the app config
-DATABASE_URL = (
-    "postgresql+asyncpg://neondb_owner:npg_jM9hvZynakK0@"
-    "ep-odd-block-ad1a5lon.c-2.us-east-1.aws.neon.tech/neondb?ssl=require"
-)
+DATABASE_URL = settings.database_url
 
 from app.models.portal import Portal
 
@@ -31,18 +37,19 @@ BUILTIN_PORTALS = [
     },
     {
         "name": "Computrabajo",
-        "base_url": "https://www.computrabajo.com.ar",
-        "job_listing_url": "https://www.computrabajo.com.ar/empleos",
+        "base_url": "https://ar.computrabajo.com",
+        "job_listing_url": "https://ar.computrabajo.com/empleos-en-capital-federal",
         "selectors": {
-            "job_card": "article[data-id-oferta]",
+            "job_card": "article.box_offer",
             "title": "h2 a",
-            "company": "p[class*='empr']",
-            "location": "p[class*='loc']",
-            "description": "div[class*='descripcion']",
+            "company": "a[offer-grid-article-company-url]",
+            "location": "p.fs16.mt5:not(.dFlex) span.mr10",
+            "description": None,
             "url": "h2 a",
-            "salary": "p[class*='sal']",
-            "posted_date": "span[class*='fecha']",
+            "salary": None,
+            "posted_date": None,
             "apply_button": None,
+            "detail_description": "div[div-link='oferta']",
         },
         "is_enabled": False,
     },
@@ -65,17 +72,19 @@ BUILTIN_PORTALS = [
     {
         "name": "LinkedIn",
         "base_url": "https://www.linkedin.com",
-        "job_listing_url": "https://www.linkedin.com/jobs/",
+        "job_listing_url": "https://www.linkedin.com/jobs/search?location=Argentina",
+        # Public (signed-out) search results: scraping never logs into LinkedIn.
         "selectors": {
-            "job_card": "li[data-occludable-job-id]",
-            "title": "a.job-card-list__title",
-            "company": "a.job-card-container__company-name",
-            "location": "li.job-card-container__metadata-item",
+            "job_card": "div.base-search-card",
+            "title": "h3.base-search-card__title",
+            "company": "h4.base-search-card__subtitle",
+            "location": "span.job-search-card__location",
             "description": None,
-            "url": "a.job-card-list__title",
+            "url": "a.base-card__full-link",
             "salary": None,
             "posted_date": "time",
             "apply_button": None,
+            "detail_description": "div.show-more-less-html__markup",
         },
     },
 ]
@@ -86,18 +95,16 @@ async def seed() -> None:
     factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
     async with factory() as session:
-        # Check if any builtin portals already exist
-        result = await session.execute(
-            select(Portal.id).where(Portal.is_builtin == True).limit(1)
-        )
-        existing = result.scalar_one_or_none()
+        result = await session.execute(select(Portal.name).where(Portal.is_builtin.is_(True)))
+        existing_names = set(result.scalars().all())
+        missing = [p for p in BUILTIN_PORTALS if p["name"] not in existing_names]
 
-        if existing:
+        if not missing:
             print("✅ Built-in portals already exist, skipping seed.")
             await engine.dispose()
             return
 
-        for p in BUILTIN_PORTALS:
+        for p in missing:
             portal = Portal(
                 name=p["name"],
                 base_url=p["base_url"],
@@ -111,7 +118,7 @@ async def seed() -> None:
             print(f"  + {p['name']} ({'enabled' if portal.is_enabled else 'disabled'})")
 
         await session.commit()
-        print(f"\n✅ Seeded {len(BUILTIN_PORTALS)} built-in portals.")
+        print(f"\n✅ Seeded {len(missing)} built-in portals.")
 
     await engine.dispose()
 
