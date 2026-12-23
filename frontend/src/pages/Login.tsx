@@ -24,7 +24,7 @@ export default function Login() {
   };
 
   useEffect(() => {
-    document.title = "Sign In | Search Jobs";
+    document.title = "Sign In | JobPulse";
   }, []);
 
   const showError = (message: string, fields: LoginField[] = []) => {

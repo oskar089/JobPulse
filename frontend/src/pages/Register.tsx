@@ -43,7 +43,7 @@ export default function Register() {
   };
 
   useEffect(() => {
-    document.title = "Create Account | Search Jobs";
+    document.title = "Create Account | JobPulse";
   }, []);
 
   const showError = (message: string, fields: RegisterField[] = []) => {

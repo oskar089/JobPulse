@@ -1,5 +1,5 @@
 # =============================================================================
-#  Search Jobs Frontend - Dockerfile (multi-stage)
+#  JobPulse Frontend - Dockerfile (multi-stage)
 #  Stage 1: Build with Node     Stage 2: Serve with nginx
 # =============================================================================
 

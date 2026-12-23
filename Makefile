@@ -1,4 +1,4 @@
-# Search Jobs - Common Development Commands
+# JobPulse - Common Development Commands
 # Usage: make <target>
 # See also: .github/workflows/ci.yml for CI equivalents
 
@@ -6,7 +6,7 @@
 
 # Default target
 help:
-	@echo "Search Jobs Development Commands"
+	@echo "JobPulse Development Commands"
 	@echo ""
 	@echo "Development:"
 	@echo "  make dev           - Start all services (backend + frontend + workers)"

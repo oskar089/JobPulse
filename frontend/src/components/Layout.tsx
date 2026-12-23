@@ -17,7 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-const APP_NAME = "Search Jobs";
+const APP_NAME = "JobPulse";
 const MAX_BADGE_COUNT = 99;
 const MOBILE_NAV_ID = "mobile-navigation";
 

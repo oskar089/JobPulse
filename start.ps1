@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  Start Search Jobs dev environment (backend + frontend + Celery workers).
+  Start JobPulse dev environment (backend + frontend + Celery workers).
 .DESCRIPTION
   Launches all three services in separate PowerShell windows:
     1. Backend  (FastAPI / Uvicorn on :8000)
@@ -17,7 +17,7 @@ $backend = Join-Path $root "backend"
 $frontend = Join-Path $root "frontend"
 
 Write-Host "======================================" -ForegroundColor Cyan
-Write-Host "  Search Jobs -- Starting Dev Env" -ForegroundColor Cyan
+Write-Host "  JobPulse -- Starting Dev Env" -ForegroundColor Cyan
 Write-Host "======================================" -ForegroundColor Cyan
 Write-Host ""
 

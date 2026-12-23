@@ -1,5 +1,5 @@
 # =============================================================================
-#  Search Jobs Backend — Multi-stage Dockerfile
+#  JobPulse Backend — Multi-stage Dockerfile
 #  Stage 1 (builder):   pip install + download Playwright Chromium
 #  Stage 2 (runtime):   Chromium system libraries, non-root user
 # =============================================================================

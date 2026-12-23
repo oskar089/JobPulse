@@ -1,5 +1,5 @@
 # =============================================================================
-#  Search Jobs — Docker Compose
+#  JobPulse — Docker Compose
 #  Backend: FastAPI + Celery | Frontend: React/Vite | DB: PostgreSQL 16
 # =============================================================================
 #
@@ -101,7 +101,7 @@ services:
 
       # App config (override via .env). DEBUG is derived from APP_ENV:
       # production keeps debug off, cookies Secure and API docs hidden.
-      APP_NAME: "${APP_NAME:-Search Jobs}"
+      APP_NAME: "${APP_NAME:-JobPulse}"
       APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       APP_URL: "${APP_URL:-http://localhost:5173}"
@@ -175,7 +175,7 @@ services:
       POSTGRES_HOST: "postgres"
       POSTGRES_USER: "${POSTGRES_USER}"
 
-      APP_NAME: "${APP_NAME:-Search Jobs}"
+      APP_NAME: "${APP_NAME:-JobPulse}"
       APP_ENV: "${APP_ENV:-production}"
       API_PREFIX: "${API_PREFIX:-/api}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173}"
@@ -249,7 +249,7 @@ services:
       POSTGRES_HOST: "postgres"
       POSTGRES_USER: "${POSTGRES_USER}"
 
-      APP_NAME: "${APP_NAME:-Search Jobs}"
+      APP_NAME: "${APP_NAME:-JobPulse}"
       APP_ENV: "${APP_ENV:-production}"
 
       JWT_SECRET: "${JWT_SECRET}"

@@ -351,7 +351,7 @@ async def forgot_password(
         service = NotificationService(None)
         await service.send_email(
             to=user.email,
-            subject="Password Reset — Search Jobs",
+            subject="Password Reset — JobPulse",
             body=(
                 f"Hi {user.name or 'there'},\n\n"
                 f"You requested a password reset. Click the link below to reset your password:\n\n"

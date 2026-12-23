@@ -2,7 +2,7 @@
 set -e
 
 echo "========================================"
-echo "  Search Jobs Backend — Docker Entrypoint"
+echo "  JobPulse Backend — Docker Entrypoint"
 echo "========================================"
 
 POSTGRES_HOST="${POSTGRES_HOST:-postgres}"

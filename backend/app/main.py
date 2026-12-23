@@ -1,4 +1,4 @@
-"""FastAPI application entry point for Search Jobs backend."""
+"""FastAPI application entry point for JobPulse backend."""
 
 import asyncio
 from contextlib import asynccontextmanager
