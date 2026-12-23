@@ -141,7 +141,6 @@ make test              # Run backend + frontend tests (backend includes live E2E
 make lint              # Run all linters
 make typecheck         # Run type checkers
 make format            # Auto-format code
-make generate-api      # Generate TS types from OpenAPI
 
 # Or manually:
 # Backend
@@ -150,7 +149,6 @@ cd backend && uv run celery -A app.celery_app worker --loglevel=info
 
 # Frontend
 cd frontend && npm run dev
-cd frontend && npm run generate:api   # Generate API types (requires backend running)
 cd frontend && npm run test
 cd frontend && npm run lint
 ```
